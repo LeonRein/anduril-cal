@@ -1,0 +1,3 @@
+[submodule "anduril"]
+	path = anduril
+	url = https://github.com/LeonRein/anduril.git
