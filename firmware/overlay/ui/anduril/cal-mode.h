@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Off -> 15H: calibration menu.  1C = aux sequence, 2C = main LED sequence.
-uint8_t cal_menu_state(Event event, uint16_t arg);
+// Off: 1C = aux sequence, 2C = main LED sequence (calibration build only)
 // plays one sequence (arg: CAL_SEQ_AUX or CAL_SEQ_MAIN)
 uint8_t cal_run_state(Event event, uint16_t arg);
 // signals why a sequence stopped, then goes to Off (arg: CAL_ERR_*)

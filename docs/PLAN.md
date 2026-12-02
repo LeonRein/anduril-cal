@@ -9,7 +9,7 @@ First target: Fireflies E12 Eclipse with the Lume10 driver (AVR32DD20, aw2016 au
 2. Create this repo (`~/checkout/anduril-cal`, fork as submodule).
 3. Measurement app: first a camera capability page → GitHub Pages (ask before creating/pushing
    the GitHub repo) → test on the Pixel whether Chrome allows manual exposure. Then the full app.
-4. Calibration firmware (fork + calibration mode, Off → `15H`) with aux and main LED sequences,
+4. Calibration firmware (a calibration-only build on the fork: Off → `1C` aux, `2C` main LED) with aux and main LED sequences,
    safety cut-offs, verified in [anduril-emu](https://github.com/LeonRein/anduril-emu) before it
    runs on the light.
 5. Analysis (Python), tested first with synthetic data.
@@ -76,8 +76,10 @@ meanings are quoted.
   state. It uses `aw2016_write_reg()` (`lib/aw2016/aw2016.c`) for `LCTR`, `GCR2.IMAX`,
   `LCFGx.CUR`, `PWMx`, and the DAC / power path registers like `set_level_udrf()` /
   `set_power_path()` (`hw/fireflies/lume10/hwdef.c`) through one function `cal_main_raw()`.
-- Off → `15H` opens the calibration menu: `1C` aux sequence, `2C` main LED sequence.
-  Each run starts with a 5 s preview (bright reference) for aiming and exposure.
+- Calibration-only build: from Off, `1C` plays the aux sequence and `2C` the main LED sequence;
+  every other button action is ignored (no ramp, turbo, strobes, menus). Aux is off in Off mode.
+- A run first waits 2 s with everything off for fresh temperature / voltage readings, then starts
+  with a 10 s preview at the sequence's highest brightness, which the app uses for automatic exposure.
 - `cal_state` steps through the table on `EV_tick` (16 ms). Steps are about 300 ms.
 
 ### Safety (the light must never overheat or be damaged)
@@ -94,7 +96,7 @@ meanings are quoted.
 - **Time:** each run has a fixed maximum duration; the sequence table is bounded.
 - **Abort on any button press.** Every exit path (end, abort, error) turns main LEDs, buck and aux
   off and returns to Off mode; errors are signalled with a distinct blink.
-- Normal Anduril behaviour is unchanged unless `15H` from Off is used.
+- No other Anduril function is reachable in this build (tested for 1–15 clicks and holds).
 
 ### Verification before it runs on the light
 

@@ -55,14 +55,7 @@ function watch(b) {
   return w;
 }
 
-function openMenu(b) {
-  click(b, 15, 0.8);  // 15 clicks, hold the last one
-  b.run(0.3);
-  assert.equal(b.stateName(), 'cal_menu_state');
-}
-
 function startRun(b, which) {
-  openMenu(b);
   click(b, which === 'aux' ? 1 : 2);
   // wait for the click-complete event
   for (let i = 0; i < 40 && b.stateName() !== 'cal_run_state'; i++) b.run(0.025);
@@ -124,7 +117,12 @@ function playAndCheck(b, which) {
     b.run(1 / TICK_HZ);
     const i = b.readVar('cal_index', 2);
     const left = b.readVar('cal_ticks_left');
-    if (i === undefined || left === undefined) assert.fail('cal_index / cal_ticks_left symbols missing');
+    const started = b.readVar('cal_started');
+    if (i === undefined || left === undefined || started === undefined) assert.fail('cal_* symbols missing');
+    if (!started) {
+      assert.ok(mainIsOff(b), 'everything off while waiting for fresh readings');
+      continue;
+    }
     if (i < steps.length && left >= 2 && left <= steps[i].ticks - 1) {
       checkStep(b, steps[i]);
       seen.add(i);
@@ -133,35 +131,42 @@ function playAndCheck(b, which) {
   return { seen, duration: b.time - t0 };
 }
 
-// ---- normal use is unchanged ----
+// ---- the calibration firmware does nothing else ----
 
-test('boots to Off, 1C on / 1C off, 15C still shows the version', () => {
+test('boots to Off and stays dark', () => {
   const b = boot();
   assert.equal(b.stateName(), 'off_state');
-  click(b); b.run(0.8);
-  assert.equal(b.stateName(), 'steady_state');
-  assert.ok(b.takeOutputs().mainNow > 0);
-  click(b); b.run(1.5);
-  assert.equal(b.readVar('actual_level'), 0);
-  click(b, 15); b.run(0.6);
-  assert.equal(b.stateName(), 'version_check_state');
+  b.run(5);
+  assert.equal(b.stateName(), 'off_state');
+  assert.ok(mainIsOff(b));
+  const aux = b.takeOutputs().auxMilliamps;
+  assert.ok(aux.every((mA) => mA < 0.001), `aux off in Off mode, got ${aux}`);
 });
 
-test('the calibration menu times out to Off with everything off', () => {
+test('every other click count and every hold leaves the light dark', () => {
   const b = boot();
-  openMenu(b);
-  assert.ok(mainIsOff(b));
-  b.run(6.5);
-  waitOff(b);
-  assert.ok(mainIsOff(b));
+  let mainOn = 0;
+  b.mcu.on('io', () => { if (!mainIsOff(b)) mainOn++; });
+  for (let n = 1; n <= 15; n++) {
+    for (const hold of [0, 1.2]) {
+      if (!hold && (n === 1 || n === 2)) continue;  // these start a run
+      click(b, n, hold);
+      b.run(1.5);
+      assert.equal(b.stateName(), 'off_state', `${n}${hold ? 'H' : 'C'}`);
+      assert.equal(mainOn, 0, `main LED came on after ${n}${hold ? 'H' : 'C'}`);
+      assert.equal(b.readVar('actual_level'), 0);
+    }
+  }
 });
 
-test('another click count in the menu goes back to Off without turning on', () => {
+test('a run can be started again after the first one', () => {
   const b = boot();
-  openMenu(b);
-  click(b, 3); b.run(1);
+  startRun(b, 'aux');
+  click(b); b.run(1);
   waitOff(b);
-  assert.equal(b.readVar('actual_level'), 0);
+  startRun(b, 'main');
+  click(b); b.run(1);
+  waitOff(b);
   assert.ok(mainIsOff(b));
 });
 
@@ -176,7 +181,7 @@ for (const which of ['aux', 'main']) {
     const steps = SEQ[which].steps;
     const missing = steps.map((s) => s.index).filter((i) => !seen.has(i));
     assert.deepEqual(missing, [], 'every step was checked');
-    const expected = SEQ[which].total_ticks / TICK_HZ;
+    const expected = (SEQ[which].start_wait_ticks + SEQ[which].total_ticks) / TICK_HZ;
     assert.ok(Math.abs(duration - expected) < 0.01 * expected + 0.1,
       `duration ${duration.toFixed(2)} s, expected ${expected.toFixed(2)} s`);
     waitOff(b);
@@ -249,9 +254,8 @@ for (const which of ['aux', 'main']) {
 test('does not start on a low battery', () => {
   const b = boot({ battery: 3.2 });
   const w = watch(b);
-  openMenu(b);
   click(b, 2);
-  b.run(1.5);
+  b.run(3);  // the firmware waits 2 s for fresh readings, then refuses
   assert.notEqual(b.stateName(), 'cal_run_state');
   assert.equal(w.maxUnits, 0, 'main LED never turned on');
   waitOff(b);
@@ -260,20 +264,9 @@ test('does not start on a low battery', () => {
 test('does not start when warm (40 C)', () => {
   const b = boot({ temperature: 42 });
   const w = watch(b);
-  openMenu(b);
   click(b, 2);
-  b.run(1.5);
+  b.run(3);  // the firmware waits 2 s for fresh readings, then refuses
   assert.notEqual(b.stateName(), 'cal_run_state');
   assert.equal(w.maxUnits, 0, 'main LED never turned on');
-});
-
-test('normal turbo still works after a calibration run (FET allowed outside cal mode)', () => {
-  const b = boot();
-  startRun(b, 'aux');
-  click(b); b.run(2);
   waitOff(b);
-  click(b); b.run(0.8);
-  assert.equal(b.stateName(), 'steady_state');
-  click(b, 2); b.run(0.8);
-  assert.ok(b.readVar('actual_level') > 100);
 });

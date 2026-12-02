@@ -29,6 +29,7 @@ import sys
 MAX_PATH3_DAC = 24            # path 3 only at 1.024 V and DAC <= 24 (ramp level 51 = 20)
 MAX_TICKS = 12 * 60 * 62      # firmware stops after this many ticks (CAL_MAX_TICKS)
 TICK_HZ_NOMINAL = 64          # RTC PIT: 32768 Hz / 512 (real rate is fitted from the sync)
+START_WAIT = 2 * 64           # firmware waits this long (all off) before step 0 (CAL_START_WAIT)
 
 # ---- step kinds ----
 END, DARK, MAIN, AUX = 0, 1, 2, 3
@@ -256,7 +257,8 @@ def timeline(seq):
         out.append(d)
         t += st["ticks"]
     return {"format": "anduril-cal-sequence", "version": 1, "name": seq.name,
-            "tick_hz_nominal": TICK_HZ_NOMINAL, "total_ticks": t, "steps": out}
+            "tick_hz_nominal": TICK_HZ_NOMINAL, "start_wait_ticks": START_WAIT,
+            "total_ticks": t, "steps": out}
 
 
 def main():
@@ -268,7 +270,7 @@ def main():
 
     seqs = [build_aux(), build_main(args.anduril)]
     for s in seqs:
-        n = total_ticks(s)
+        n = total_ticks(s) + START_WAIT
         if n > MAX_TICKS * 0.9:
             sys.exit(f"{s.name}: {n} ticks is too close to the firmware timeout {MAX_TICKS}")
         print(f"{s.name}: {len(s.steps)} steps, {n} ticks "

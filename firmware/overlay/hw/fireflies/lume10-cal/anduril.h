@@ -1,8 +1,17 @@
-// Lume10 calibration build for anduril-cal
+// Lume10 calibration firmware for anduril-cal
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Normal Anduril for the Lume10, plus the calibration mode (Off -> 15H).
+// Anduril for the Lume10 as the hardware base, but the only thing it does:
+// from Off, 1C plays the aux sequence and 2C the main LED sequence.
+// Every other button action is ignored (no ramp, turbo, strobes, menus).
 #pragma once
 
 #include "fireflies/lume10/anduril.h"
 
 #define USE_CAL_MODE
+
+// keep the light dark between runs: aux off in Off mode, no post-off
+// voltage display
+#undef RGB_LED_OFF_DEFAULT
+#define RGB_LED_OFF_DEFAULT  auxrgb_cfg_byte(aux_off_e, aux_rgb_voltage_e)
+#undef DEFAULT_POST_OFF_VOLTAGE_SECONDS
+#define DEFAULT_POST_OFF_VOLTAGE_SECONDS  0

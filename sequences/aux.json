@@ -3,6 +3,7 @@
  "version": 1,
  "name": "aux",
  "tick_hz_nominal": 64,
+ "start_wait_ticks": 128,
  "total_ticks": 11184,
  "steps": [
   {

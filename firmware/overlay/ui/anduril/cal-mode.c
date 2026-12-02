@@ -14,6 +14,8 @@
 //   on EV_voltage_low, after CAL_MAX_TICKS, and on any button press
 // - every exit turns everything off and returns to Off mode
 //
+// The calibration build (hw/fireflies/lume10-cal) starts runs from Off:
+// 1C = aux sequence, 2C = main LED sequence (see cal-mode-hooks.patch).
 // This file is included at the end of anduril.c (after the aw2016 driver).
 #pragma once
 
@@ -36,6 +38,11 @@
 // battery: don't start below 3.3 V, stop below 3.0 V
 #define CAL_MIN_START_V     Vto8(330)
 #define CAL_MIN_RUN_V       Vto8(300)
+// wait this long with everything off before the first step, so the
+// temperature and voltage readings are fresh (in Off mode, while asleep,
+// Anduril measures only the voltage; the temperature is measured about
+// once per second while awake)
+#define CAL_START_WAIT      (2 * 64)  // ticks (RTC PIT at 64 Hz)
 // stop after 12 minutes, whatever happens
 #define CAL_MAX_TICKS       (12U * 60U * TICKS_PER_SECOND)
 
@@ -56,6 +63,7 @@ static uint8_t  cal_ticks_left;  // ticks until the next step
 static uint16_t cal_ticks_total; // ticks since the start of the run
 static uint8_t  cal_main_on;     // main LED driver currently enabled
 static uint8_t  cal_stopping;    // a state change is pending: do nothing more
+static uint8_t  cal_started;     // 0 while waiting for fresh ADC readings
 
 
 ///// outputs /////
@@ -188,12 +196,9 @@ uint8_t cal_run_state(Event event, uint16_t arg) {
         cal_index = 0;
         cal_ticks_total = 0;
         cal_main_on = 0;
-        if (voltage < CAL_MIN_START_V) err = CAL_ERR_VOLTAGE;
-        else if (temperature >= CAL_MAX_START_C) err = CAL_ERR_TEMP;
-        else if (! cal_apply_step(&err)) {
-            if (! err) err = CAL_ERR_STEP;  // empty sequence
-        }
-        if (err) cal_stop(cal_error_state, err);
+        cal_started = 0;
+        cal_ticks_left = CAL_START_WAIT;
+        cal_all_off();
         return EVENT_HANDLED;
     }
 
@@ -229,7 +234,17 @@ uint8_t cal_run_state(Event event, uint16_t arg) {
     else if (event == EV_tick) {
         go_to_standby = 0;
         cal_ticks_total ++;
-        if (temperature >= CAL_MAX_TEMP_C) err = CAL_ERR_TEMP;
+        if (! cal_started) {
+            // everything is off; check fresh readings, then start
+            if (--cal_ticks_left) return EVENT_HANDLED;
+            if (voltage < CAL_MIN_START_V) err = CAL_ERR_VOLTAGE;
+            else if (temperature >= CAL_MAX_START_C) err = CAL_ERR_TEMP;
+            else if (! cal_apply_step(&err)) {
+                if (! err) err = CAL_ERR_STEP;  // empty sequence
+            }
+            cal_started = 1;
+        }
+        else if (temperature >= CAL_MAX_TEMP_C) err = CAL_ERR_TEMP;
         else if (voltage < CAL_MIN_RUN_V) err = CAL_ERR_VOLTAGE;
         else if (cal_ticks_total > CAL_MAX_TICKS) err = CAL_ERR_TIMEOUT;
         else if (! --cal_ticks_left) {
@@ -249,50 +264,7 @@ uint8_t cal_run_state(Event event, uint16_t arg) {
 }
 
 
-///// menu and error display /////
-
-#define CAL_MENU_TIMEOUT  (6 * TICKS_PER_SECOND)
-
-uint8_t cal_menu_state(Event event, uint16_t arg) {
-    static uint16_t ticks;
-    if (event == EV_enter_state) {
-        go_to_standby = 0;
-        ticks = 0;
-        cal_main_off();
-        // dim steady green: the menu is waiting for 1C or 2C
-        cal_aux_raw(0x80 | 0b10, 0x01, 0, 0, 255, 0);
-        return EVENT_HANDLED;
-    }
-    else if (event == EV_leave_state) {
-        cal_all_off();
-        return EVENT_HANDLED;
-    }
-    else if (event == EV_1click) {
-        set_state(cal_run_state, CAL_SEQ_AUX);
-        return EVENT_HANDLED;
-    }
-    else if (event == EV_2clicks) {
-        set_state(cal_run_state, CAL_SEQ_MAIN);
-        return EVENT_HANDLED;
-    }
-    else if (event == EV_tick) {
-        go_to_standby = 0;
-        if (++ticks > CAL_MENU_TIMEOUT) set_state(off_state, 0);
-        return EVENT_HANDLED;
-    }
-    else if (event == EV_sleep_tick) {
-        set_state(off_state, 0);
-        return EVENT_HANDLED;
-    }
-    // other clicks: wait for the click count (press/release events come first)
-    else if ((event & B_CLICK) && (event & B_TIMEOUT)) {
-        // a completed click count or hold other than 1C / 2C: leave
-        // (but not the release of the 15H which opened this menu)
-        if (event != EV_click15_hold_release) set_state(off_state, 0);
-        return EVENT_HANDLED;
-    }
-    return EVENT_HANDLED;
-}
+///// error display /////
 
 // Before going to Off, wait until a click sequence that is still going on
 // (like the press which stopped the run) has finished.  Otherwise Off mode
