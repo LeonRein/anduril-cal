@@ -1,0 +1,279 @@
+// Tests for the Lume10 calibration firmware, running the real .elf in anduril-emu.
+// usage: firmware/build.sh && node --test firmware/test/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Lume10 } from '../../emu/src/boards/lume.js';
+
+const ROOT = new URL('../../', import.meta.url);
+const FW = readFileSync(new URL('build/out/anduril-cal.fireflies-lume10.elf', ROOT));
+const SEQ = {
+  aux: JSON.parse(readFileSync(new URL('sequences/aux.json', ROOT))),
+  main: JSON.parse(readFileSync(new URL('sequences/main.json', ROOT))),
+};
+const TICK_HZ = 64;       // RTC PIT, 32768 Hz / 512
+const DARK = 1, MAIN = 2, AUX = 3;
+const IMAX_CODE = { 15: 0, 30: 1, 5: 2, 10: 3 };
+const LED = { r: 1, g: 0, b: 2 };  // aw2016 LED index per color (hwdef AW_*_CH)
+// highest allowed main output: path 3, 1.024 V, DAC 24
+const MAX_UNITS = 24 / 1023 * 1024 * 132;
+
+// ---- helpers ----
+
+function boot(opts = {}) {
+  const b = new Lume10(FW, { battery: 4.0, temperature: 25, ...opts });
+  b.run(6);  // boot blink, voltage display, standby
+  b.takeOutputs();
+  return b;
+}
+
+function click(b, n = 1, holdLast = 0) {
+  for (let i = 0; i < n; i++) {
+    b.setButton(true);
+    b.run(i === n - 1 && holdLast ? holdLast : 0.05);
+    b.setButton(false);
+    if (i < n - 1) b.run(0.08);
+  }
+}
+
+const isCal = (st) => typeof st === 'string' && st.startsWith('cal_');
+
+// watch every I/O write: record anything above the limits, or the FET in cal mode
+function watch(b) {
+  const w = { violations: [], maxUnits: 0, fetInCal: 0 };
+  b.mcu.on('io', () => {
+    if (!isCal(b.stateName())) return;
+    const m = b.mainInfo;  // updated by the board's own io listener first
+    if (m.fet) w.fetInCal++;
+    if (m.enabled && m.path && m.dac) {
+      const u = b.unitsFor(m.dac, m.vref, m.path);
+      w.maxUnits = Math.max(w.maxUnits, u);
+      if (u > MAX_UNITS * 1.0001) w.violations.push({ t: b.time, ...m });
+      if (m.path === 3 && (m.vref !== 1024 || m.dac > 24)) w.violations.push({ t: b.time, ...m });
+    }
+  });
+  return w;
+}
+
+function openMenu(b) {
+  click(b, 15, 0.8);  // 15 clicks, hold the last one
+  b.run(0.3);
+  assert.equal(b.stateName(), 'cal_menu_state');
+}
+
+function startRun(b, which) {
+  openMenu(b);
+  click(b, which === 'aux' ? 1 : 2);
+  // wait for the click-complete event
+  for (let i = 0; i < 40 && b.stateName() !== 'cal_run_state'; i++) b.run(0.025);
+  assert.equal(b.stateName(), 'cal_run_state');
+}
+
+// Off mode, after the post-off voltage display (smooth_povd_state) it may show first
+function waitOff(b, maxS = 8) {
+  for (let t = 0; t < maxS && b.stateName() !== 'off_state'; t += 0.1) {
+    assert.ok(['off_state', 'smooth_povd_state', 'cal_error_state'].includes(b.stateName()),
+      `unexpected state ${b.stateName()}`);
+    b.run(0.1);
+  }
+  assert.equal(b.stateName(), 'off_state');
+}
+
+function mainIsOff(b) {
+  const m = b.mainInfo;
+  return !m.fet && (!m.enabled || !m.dac || !m.path);
+}
+
+function auxPwm(b) {
+  return [b.aw.reg[0x34 + LED.r], b.aw.reg[0x34 + LED.g], b.aw.reg[0x34 + LED.b]];
+}
+
+// compare the outputs with what a timeline step says
+function checkStep(b, st) {
+  const m = b.mainInfo, reg = b.aw.reg;
+  const where = `step ${st.index} (${st.block}/${st.tag})`;
+  if (st.kind === DARK) {
+    assert.ok(mainIsOff(b), `${where}: main LED should be off`);
+    assert.deepEqual(auxPwm(b), [0, 0, 0], `${where}: aux should be off`);
+  } else if (st.kind === MAIN) {
+    assert.ok(m.enabled && !m.fet, `${where}: buck on, FET off`);
+    assert.equal(m.path, st.path, `${where}: path`);
+    assert.equal(m.dac, st.dac, `${where}: DAC`);
+    assert.equal(m.vref, st.vref ? 2500 : 1024, `${where}: vref`);
+    assert.deepEqual(auxPwm(b), [0, 0, 0], `${where}: aux should be off`);
+  } else if (st.kind === AUX) {
+    assert.ok(mainIsOff(b), `${where}: main LED should be off`);
+    assert.equal(reg[0x04] & 3, IMAX_CODE[st.imax], `${where}: IMAX`);
+    assert.equal(reg[0x30], st.linear ? 0x0f : 0x07, `${where}: LCTR`);
+    const cols = ['r', 'g', 'b'];
+    cols.forEach((c, i) => {
+      assert.equal(reg[0x31 + LED[c]] & 0x1f, st.cur[i], `${where}: CUR ${c}, manual mode`);
+      assert.equal(reg[0x34 + LED[c]], st.pwm[i], `${where}: PWM ${c}`);
+    });
+  } else {
+    assert.fail(`${where}: unknown kind ${st.kind}`);
+  }
+}
+
+// play a whole sequence, checking every step in the middle of its time
+function playAndCheck(b, which) {
+  const steps = SEQ[which].steps;
+  const seen = new Set();
+  const t0 = b.time;
+  while (b.stateName() === 'cal_run_state') {
+    b.run(1 / TICK_HZ);
+    const i = b.readVar('cal_index', 2);
+    const left = b.readVar('cal_ticks_left');
+    if (i === undefined || left === undefined) assert.fail('cal_index / cal_ticks_left symbols missing');
+    if (i < steps.length && left >= 2 && left <= steps[i].ticks - 1) {
+      checkStep(b, steps[i]);
+      seen.add(i);
+    }
+  }
+  return { seen, duration: b.time - t0 };
+}
+
+// ---- normal use is unchanged ----
+
+test('boots to Off, 1C on / 1C off, 15C still shows the version', () => {
+  const b = boot();
+  assert.equal(b.stateName(), 'off_state');
+  click(b); b.run(0.8);
+  assert.equal(b.stateName(), 'steady_state');
+  assert.ok(b.takeOutputs().mainNow > 0);
+  click(b); b.run(1.5);
+  assert.equal(b.readVar('actual_level'), 0);
+  click(b, 15); b.run(0.6);
+  assert.equal(b.stateName(), 'version_check_state');
+});
+
+test('the calibration menu times out to Off with everything off', () => {
+  const b = boot();
+  openMenu(b);
+  assert.ok(mainIsOff(b));
+  b.run(6.5);
+  waitOff(b);
+  assert.ok(mainIsOff(b));
+});
+
+test('another click count in the menu goes back to Off without turning on', () => {
+  const b = boot();
+  openMenu(b);
+  click(b, 3); b.run(1);
+  waitOff(b);
+  assert.equal(b.readVar('actual_level'), 0);
+  assert.ok(mainIsOff(b));
+});
+
+// ---- full sequences ----
+
+for (const which of ['aux', 'main']) {
+  test(`${which} sequence: every step has the right outputs, limits hold, ends in Off`, () => {
+    const b = boot();
+    const w = watch(b);
+    startRun(b, which);
+    const { seen, duration } = playAndCheck(b, which);
+    const steps = SEQ[which].steps;
+    const missing = steps.map((s) => s.index).filter((i) => !seen.has(i));
+    assert.deepEqual(missing, [], 'every step was checked');
+    const expected = SEQ[which].total_ticks / TICK_HZ;
+    assert.ok(Math.abs(duration - expected) < 0.01 * expected + 0.1,
+      `duration ${duration.toFixed(2)} s, expected ${expected.toFixed(2)} s`);
+    waitOff(b);
+    assert.ok(mainIsOff(b));
+    assert.deepEqual(w.violations, []);
+    assert.equal(w.fetInCal, 0);
+    if (which === 'main') assert.ok(w.maxUnits > 0.9 * MAX_UNITS, 'reaches about the limit');
+  });
+}
+
+// ---- stopping ----
+
+const POINTS = [0.03, 0.2, 0.45, 0.7, 0.95];
+
+for (const which of ['aux', 'main']) {
+  for (const f of POINTS) {
+    test(`${which}: a button press at ${f * 100}% stops everything and does not turn on`, () => {
+      const b = boot();
+      const w = watch(b);
+      startRun(b, which);
+      b.run(f * SEQ[which].total_ticks / TICK_HZ);
+      assert.equal(b.stateName(), 'cal_run_state');
+      b.setButton(true);
+      const t0 = b.time;
+      while (b.stateName() === 'cal_run_state' && b.time - t0 < 0.5) b.run(0.005);
+      const dt = b.time - t0;
+      assert.ok(dt <= 0.1, `left the run ${(dt * 1000).toFixed(0)} ms after the press`);
+      assert.ok(mainIsOff(b), 'main LED off');
+      b.run(0.1);
+      b.setButton(false);
+      b.run(1.5);
+      waitOff(b);
+      assert.equal(b.readVar('actual_level'), 0, 'the click did not turn the light on');
+      assert.ok(mainIsOff(b));
+      assert.deepEqual(w.violations, []);
+      assert.equal(w.fetInCal, 0);
+    });
+
+    test(`${which}: overheating at ${f * 100}% stops the run`, () => {
+      const b = boot();
+      startRun(b, which);
+      b.run(f * SEQ[which].total_ticks / TICK_HZ);
+      b.setTemperature(60);
+      let t = 0;
+      while (b.stateName() === 'cal_run_state' && t < 20) { b.run(0.05); t += 0.05; }
+      assert.ok(t < 20, 'stopped');
+      assert.ok(t <= 10, `stopped ${t.toFixed(2)} s after the temperature rise`);
+      assert.ok(mainIsOff(b));
+      waitOff(b);
+    });
+
+    test(`${which}: a low battery at ${f * 100}% stops the run`, () => {
+      const b = boot();
+      startRun(b, which);
+      b.run(f * SEQ[which].total_ticks / TICK_HZ);
+      b.setBattery(2.8);
+      let t = 0;
+      while (b.stateName() === 'cal_run_state' && t < 30) { b.run(0.05); t += 0.05; }
+      // Anduril low-passes the voltage reading; with only the aux LEDs on it
+      // falls ~0.08 V/s, so a sudden 4.0 -> 2.8 V drop takes ~14 s to stop the
+      // run (aux current is a few mA, so this is harmless)
+      const limit = which === 'main' ? 10 : 20;
+      assert.ok(t <= limit, `stopped ${t.toFixed(2)} s after the voltage drop`);
+      assert.ok(mainIsOff(b));
+      waitOff(b);
+    });
+  }
+}
+
+test('does not start on a low battery', () => {
+  const b = boot({ battery: 3.2 });
+  const w = watch(b);
+  openMenu(b);
+  click(b, 2);
+  b.run(1.5);
+  assert.notEqual(b.stateName(), 'cal_run_state');
+  assert.equal(w.maxUnits, 0, 'main LED never turned on');
+  waitOff(b);
+});
+
+test('does not start when warm (40 C)', () => {
+  const b = boot({ temperature: 42 });
+  const w = watch(b);
+  openMenu(b);
+  click(b, 2);
+  b.run(1.5);
+  assert.notEqual(b.stateName(), 'cal_run_state');
+  assert.equal(w.maxUnits, 0, 'main LED never turned on');
+});
+
+test('normal turbo still works after a calibration run (FET allowed outside cal mode)', () => {
+  const b = boot();
+  startRun(b, 'aux');
+  click(b); b.run(2);
+  waitOff(b);
+  click(b); b.run(0.8);
+  assert.equal(b.stateName(), 'steady_state');
+  click(b, 2); b.run(0.8);
+  assert.ok(b.readVar('actual_level') > 100);
+});

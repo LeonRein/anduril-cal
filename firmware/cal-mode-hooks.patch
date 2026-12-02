@@ -1,0 +1,46 @@
+diff --git a/ui/anduril/anduril.c b/ui/anduril/anduril.c
+index 97e087b..e55777d 100644
+--- a/ui/anduril/anduril.c
++++ b/ui/anduril/anduril.c
+@@ -154,6 +154,10 @@
+ #include "anduril/smooth-povd.h"
+ #endif
+ 
++#ifdef USE_CAL_MODE
++#include "anduril/cal-mode.h"
++#endif
++
+ // this should be last, so other headers have a chance to declare values
+ #include "anduril/load-save-config.h"
+ 
+@@ -233,6 +237,11 @@
+ #include "lib/aw2016/aw2016.c"
+ #endif
+ 
++// calibration mode (anduril-cal), needs the aw2016 driver above
++#ifdef USE_CAL_MODE
++#include "anduril/cal-mode.c"
++#endif
++
+ 
+ // runs one time at boot, when power is connected
+ void setup() {
+diff --git a/ui/anduril/off-mode.c b/ui/anduril/off-mode.c
+index ae893c6..ae071ec 100644
+--- a/ui/anduril/off-mode.c
++++ b/ui/anduril/off-mode.c
+@@ -249,6 +249,14 @@ uint8_t off_state(Event event, uint16_t arg) {
+     }
+     #endif
+ 
++    #ifdef USE_CAL_MODE
++    // 15 clicks and hold the last click: calibration menu (anduril-cal)
++    else if ((event == EV_click15_hold) && (! arg)) {
++        set_state(cal_menu_state, 0);
++        return EVENT_HANDLED;
++    }
++    #endif
++
+     #ifdef USE_SIMPLE_UI
+     // 10 clicks, but hold last click: turn simple UI off (or configure it)
+     else if ((event == EV_click10_hold) && (!arg)) {

@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""
+Measurement sequences for the Lume10 calibration firmware.
+
+This file is the single source of truth: it defines the sequences, checks every step
+against the safety limits, and writes
+  - a C header with the step tables for the firmware (cal-sequences.h)
+  - one timeline JSON per sequence for the analysis (sequences/<name>.json)
+
+Usage:
+  tools/sequences.py --anduril anduril --header build/.../cal-sequences.h --timelines sequences
+
+Step format (8 bytes, see firmware/overlay/ui/anduril/cal-mode.c):
+  kind, ticks, p0..p5
+  DARK: everything off
+  MAIN: p0 = power path 1..3, p1 = vref (0: 1.024 V, 1: 2.5 V), p2/p3 = DAC low/high byte
+  AUX:  p0 = bit 7 linear PWM, bits 0-1 GCR2.IMAX code; p1 = CUR red << 4 | CUR green;
+        p2 = CUR blue; p3/p4/p5 = PWM red/green/blue
+"""
+
+import argparse
+import json
+import math
+import pathlib
+import re
+import sys
+
+# ---- limits (same values as cal-mode.c; checked here and again in the firmware) ----
+MAX_PATH3_DAC = 24            # path 3 only at 1.024 V and DAC <= 24 (ramp level 51 = 20)
+MAX_TICKS = 12 * 60 * 62      # firmware stops after this many ticks (CAL_MAX_TICKS)
+TICK_HZ_NOMINAL = 64          # RTC PIT: 32768 Hz / 512 (real rate is fitted from the sync)
+
+# ---- step kinds ----
+END, DARK, MAIN, AUX = 0, 1, 2, 3
+V10, V25 = 0, 1
+IMAX_CODE = {15: 0b00, 30: 0b01, 5: 0b10, 10: 0b11}   # GCR2.IMAX
+
+STEP = 19       # ticks per measurement step (~0.3 s)
+GAP = 32        # dark gap between blocks (~0.5 s)
+
+
+class Seq:
+    def __init__(self, name):
+        self.name = name
+        self.steps = []      # dicts, see add()
+        self.block = None
+
+    def add(self, kind, ticks, params, tag, **info):
+        if not 1 <= ticks <= 255:
+            raise ValueError(f"{self.name}: step ticks {ticks} out of range")
+        self.steps.append(dict(kind=kind, ticks=ticks, params=list(params),
+                               block=self.block, tag=tag, **info))
+
+    def dark(self, ticks, tag="dark"):
+        while ticks > 0:
+            t = min(255, ticks)
+            self.add(DARK, t, [0] * 6, tag)
+            ticks -= t
+
+    def main(self, path, vref, dac, tag, ticks=STEP, **info):
+        check_main(path, vref, dac)
+        self.add(MAIN, ticks, [path, vref, dac & 0xff, dac >> 8, 0, 0], tag,
+                 path=path, vref=vref, dac=dac, **info)
+
+    def aux(self, linear, imax_ma, cur, pwm, tag, ticks=STEP, **info):
+        r, g, b = cur
+        check_aux(imax_ma, cur, pwm)
+        mode = (0x80 if linear else 0) | IMAX_CODE[imax_ma]
+        self.add(AUX, ticks, [mode, (r << 4) | g, b, *pwm], tag,
+                 linear=linear, imax=imax_ma, cur=list(cur), pwm=list(pwm), **info)
+
+    def hold(self, ticks, fn, *args, **kw):
+        """a long steady step, split into <= 255 tick pieces"""
+        while ticks > 0:
+            t = min(255, ticks)
+            fn(*args, ticks=t, **kw)
+            ticks -= t
+
+
+def check_main(path, vref, dac):
+    if path not in (1, 2, 3) or vref not in (V10, V25) or not 0 <= dac <= 1023:
+        raise ValueError(f"main step out of range: path {path} vref {vref} dac {dac}")
+    if path == 3 and (vref != V10 or dac > MAX_PATH3_DAC):
+        raise ValueError(f"main step above the limit: path 3 vref {vref} dac {dac}")
+
+
+def check_aux(imax, cur, pwm):
+    if imax not in IMAX_CODE:
+        raise ValueError(f"aux IMAX {imax} mA")
+    if any(not 0 <= c <= 15 for c in cur) or any(not 0 <= p <= 255 for p in pwm):
+        raise ValueError(f"aux CUR {cur} / PWM {pwm} out of range")
+
+
+def green(seq, linear, imax, cur_g, pwm_g, tag, **kw):
+    seq.aux(linear, imax, (0, cur_g, 0), (0, pwm_g, 0), tag, **kw)
+
+
+# ---- sync patterns: a few flashes, so the analysis can find start, end and clock rate ----
+
+def sync(seq, on, flashes, name):
+    seq.block = name
+    seq.dark(62, tag="sync-dark")
+    for i in range(flashes):
+        on(tag="sync-on", ticks=16, flash=i)
+        seq.dark(16, tag="sync-off")
+    seq.dark(62, tag="sync-dark")
+
+
+# ---- aux sequence (green LED, camera G channel) ----
+
+def build_aux():
+    s = Seq("aux")
+    bright = lambda tag, ticks, **kw: green(s, True, 30, 15, 255, tag, ticks=ticks, **kw)
+
+    s.block = "preview"   # aim and check exposure: the brightest aux step
+    s.hold(10 * 64, green, s, True, 30, 15, 255, "preview")
+    sync(s, bright, 3, "sync-start")
+
+    s.block = "ruler-pwm"   # linear PWM is the ruler for the camera curve
+    for q in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
+              128, 160, 192, 224, 255]:
+        green(s, True, 5, 15, q, "ruler", q=q)
+    s.dark(GAP)
+
+    s.block = "ruler-cur"   # the CUR register as a second, analog ruler
+    for c in range(1, 16):
+        green(s, True, 5, c, 255, "ruler-cur", c=c)
+    s.dark(GAP)
+
+    s.block = "exp-curve"   # the exponential PWM curve, with linear anchors for drift
+    for p in range(256):
+        if p % 32 == 0:
+            green(s, True, 5, 15, 255, "anchor")
+        green(s, False, 5, 15, p, "exp", p=p)
+    green(s, True, 5, 15, 255, "anchor")
+    s.dark(GAP)
+
+    s.block = "lone-rows"   # loneoceans' standby rows: 5 mA, CUR 4:1:1 (green 1)
+    for p in [2, 6, 24, 75, 127, 150, 255]:
+        green(s, False, 5, 1, p, "exp-row", p=p)
+    for q in [1, 2, 4, 8, 16, 32, 64, 128, 255]:
+        green(s, True, 5, 1, q, "ruler-row", q=q)
+    s.dark(GAP)
+
+    # current range ratios: reference A = range k at PWM 255,
+    # candidates B = range k+1 around the nominal PWM, alternating
+    for lo, hi, q_from, q_to in [(5, 10, 115, 140), (10, 15, 155, 185),
+                                 (15, 30, 115, 140), (5, 30, 36, 50)]:
+        s.block = f"range-{lo}-{hi}"
+        for q in range(q_from, q_to + 1):
+            green(s, True, lo, 15, 255, "ref", ref=f"{lo}mA")
+            green(s, True, hi, 15, q, "cand", q=q)
+        green(s, True, lo, 15, 255, "ref", ref=f"{lo}mA")
+        s.dark(GAP)
+
+    sync(s, bright, 2, "sync-end")
+    return s
+
+
+# ---- main LED sequence ----
+
+def read_ramp(anduril):
+    """main LED ramp of the fork's Lume10 build: level -> (path, vref, dac)"""
+    text = (pathlib.Path(anduril) / "hw/fireflies/lume10/anduril.h").read_text()
+    lines = text.splitlines()
+    def table(name):
+        # the #define line and its backslash continuation lines
+        i = next(n for n, l in enumerate(lines) if re.match(r"#define\s+%s\b" % name, l))
+        body = []
+        while lines[i].rstrip().endswith("\\"):
+            i += 1
+            body.append(re.sub(r"//.*", "", lines[i]).replace("\\", " "))
+        return [v.strip() for v in " ".join(body).split(",") if v.strip()]
+    dac = [int(v) for v in table("PWM1_LEVELS")]
+    vref = [V25 if v == "V25" else V10 for v in table("PWM2_LEVELS")]
+    p2 = int(re.search(r"LED_PATH2_PIN_LEVEL_MIN\s+(\d+)", text).group(1))
+    p3 = int(re.search(r"LED_PATH3_PIN_LEVEL_MIN\s+(\d+)", text).group(1))
+    ramp = {}
+    for level in range(1, len(dac) + 1):
+        path = 3 if level >= p3 else 2 if level >= p2 else 1
+        ramp[level] = (path, vref[level - 1], dac[level - 1])
+    return ramp
+
+
+def build_main(anduril):
+    s = Seq("main")
+    bright = lambda tag, ticks, **kw: s.main(3, V10, 20, tag, ticks=ticks, **kw)
+
+    s.block = "preview"   # the brightest main step: ramp level 51
+    s.hold(10 * 64, s.main, 3, V10, 20, "preview")
+    sync(s, bright, 3, "sync-start")
+
+    # path 2 -> 3: fixed reference on path 3 (low DAC values, like ramp level 51),
+    # candidates on path 2 at 2.5 V around the expected match (gain ratio 105..150)
+    for d in [12, 14, 16, 18]:
+        s.block = f"path23-d{d}"
+        lo = round(d * 1.024 / 2.5 * 105)
+        hi = min(1023, round(d * 1.024 / 2.5 * 150))
+        for a in range(lo - lo % 8, hi + 1, 8):
+            s.main(3, V10, d, "ref", ref=f"p3-d{d}")
+            s.main(2, V25, a, "cand", a=a)
+        s.main(3, V10, d, "ref", ref=f"p3-d{d}")
+        s.dark(GAP)
+
+    # path 1 -> 2: fixed reference on path 2, candidates on path 1 at 2.5 V (ratio 180..330)
+    for d in [4, 5, 6, 7]:
+        s.block = f"path12-d{d}"
+        lo = round(d * 1.024 / 2.5 * 180)
+        hi = min(1023, round(d * 1.024 / 2.5 * 330))
+        for a in range(lo - lo % 8, hi + 1, 8):
+            s.main(2, V10, d, "ref", ref=f"p2-d{d}")
+            s.main(1, V25, a, "cand", a=a)
+        s.main(2, V10, d, "ref", ref=f"p2-d{d}")
+        s.dark(GAP)
+
+    # Vref check: 2.5 V / 1.024 V on path 2 (expected match at DAC 976.6)
+    s.block = "vref"
+    for a in range(940, 1024, 2):
+        s.main(2, V25, 400, "ref", ref="p2-v25-400")
+        s.main(2, V10, a, "cand", a=a)
+    s.main(2, V25, 400, "ref", ref="p2-v25-400")
+    s.dark(GAP)
+
+    # the fork's ramp, up to the limit
+    s.block = "ramp"
+    for level, (path, vref, dac) in read_ramp(anduril).items():
+        if path == 3 and dac > MAX_PATH3_DAC or path == 3 and vref != V10:
+            break
+        s.main(path, vref, dac, "level", level=level)
+    s.dark(GAP)
+
+    sync(s, bright, 2, "sync-end")
+    return s
+
+
+# ---- output ----
+
+def total_ticks(seq):
+    return sum(st["ticks"] for st in seq.steps)
+
+
+def c_table(seq):
+    rows = [f"    {st['kind']}, {st['ticks']}, " + ", ".join(str(p) for p in st["params"]) + ","
+            for st in seq.steps]
+    rows.append("    0, 0, 0, 0, 0, 0, 0, 0,  // end")
+    return (f"// {seq.name}: {len(seq.steps)} steps, {total_ticks(seq)} ticks\n"
+            f"const uint8_t cal_seq_{seq.name}[] PROGMEM = {{\n" + "\n".join(rows) + "\n};\n")
+
+
+def timeline(seq):
+    t = 0
+    out = []
+    for i, st in enumerate(seq.steps):
+        d = {k: v for k, v in st.items() if k != "params"}
+        d.update(index=i, start_tick=t)
+        out.append(d)
+        t += st["ticks"]
+    return {"format": "anduril-cal-sequence", "version": 1, "name": seq.name,
+            "tick_hz_nominal": TICK_HZ_NOMINAL, "total_ticks": t, "steps": out}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--anduril", required=True, help="Anduril source tree (for the ramp tables)")
+    ap.add_argument("--header", help="write the firmware header here")
+    ap.add_argument("--timelines", help="write <name>.json timelines into this folder")
+    args = ap.parse_args()
+
+    seqs = [build_aux(), build_main(args.anduril)]
+    for s in seqs:
+        n = total_ticks(s)
+        if n > MAX_TICKS * 0.9:
+            sys.exit(f"{s.name}: {n} ticks is too close to the firmware timeout {MAX_TICKS}")
+        print(f"{s.name}: {len(s.steps)} steps, {n} ticks "
+              f"(~{n / TICK_HZ_NOMINAL:.0f} s), {8 * (len(s.steps) + 1)} bytes")
+
+    if args.header:
+        h = ["// generated by tools/sequences.py, do not edit",
+             "#pragma once", ""] + [c_table(s) for s in seqs]
+        pathlib.Path(args.header).write_text("\n".join(h))
+    if args.timelines:
+        out = pathlib.Path(args.timelines)
+        out.mkdir(parents=True, exist_ok=True)
+        for s in seqs:
+            (out / f"{s.name}.json").write_text(json.dumps(timeline(s), indent=1))
+
+
+if __name__ == "__main__":
+    main()
