@@ -3,7 +3,7 @@
 // anduril-cal recorder v5: guided passes with automatic camera setup and our own
 // exposure control; mean brightness of a region per frame.
 
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -1135,9 +1135,13 @@ async function lockFocusWb(p) {
   } else {
     notes.push('focus not locked (not supported)');
   }
-  if (has('whiteBalanceMode', 'manual') && caps.colorTemperature && s.colorTemperature !== undefined) {
+  // White balance: a fixed 5000 K, not what auto white balance guessed in the
+  // dark (which can mean large red/blue gains and more noise). Focus: a white,
+  // featureless card can't be focused on anyway; the measurement averages a
+  // uniform area, so only a focus that doesn't change matters.
+  if (has('whiteBalanceMode', 'manual') && caps.colorTemperature) {
     c.whiteBalanceMode = 'manual';
-    c.colorTemperature = s.colorTemperature;
+    c.colorTemperature = Math.min(caps.colorTemperature.max, Math.max(caps.colorTemperature.min, 5000));
   } else {
     notes.push('white balance not locked (not supported)');
   }
