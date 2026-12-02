@@ -12,16 +12,17 @@ results/main.json path23: "reference path at 1.024 V, DAC d = candidate path at 
 G (d - d0) / nominal Vref"; here G' = G * Vref ratio / nominal Vref, so v d is in the lower
 path's 1.024 V counts).  The offsets are the regulator's offset voltage in 1.024 V DAC counts.
 
-Target: path 3 (levels 51-149) is the anchor and stays as it is.  Every step inside a gear
-keeps the ratio the table was designed with (proportional DAC ratio); a step across a power path
-switch gets the ratio of the neighbouring step on path 2.  Levels 1-50 keep their gear (path and
-Vref); only their DAC values change.
+Target: path 3 (levels 51-149) and path 1 (levels 1-5; level 5 is path 1's maximum) stay as they
+are.  Every step inside a gear keeps the ratio the table was designed with (proportional DAC
+ratio), a step across a power path switch gets the ratio of the neighbouring step on path 2, and
+all steps 6 .. 51 are scaled by one common factor so the light runs from level 5 to level 51.
+Levels 6-50 keep their gear (path and Vref); only their DAC values change.
 
 Usage:
   lume10_ramp.py --anduril ~/checkout/anduril --main results/main.json --mainlow results/mainlow.json
   lume10_ramp.py ... --write          # patch hw/fireflies/lume10/anduril.h in that tree
   lume10_ramp.py ... --g12 178 --o12 1.6   # override / supply values (e.g. estimates)
-Without a path 1 -> 2 result (and no --g12), path 1 (levels 1-5) stays as it is.
+Without a path 1 -> 2 result (and no --g12), path 2 follows path 3 alone (path 1 unchanged).
 """
 import argparse
 import json
@@ -126,24 +127,60 @@ def main():
             return round((t + o12) / vf(l))
         return round(t * G12 / vf(l))
 
-    # path 2: target light from the anchor down (design ratios), each level rounded on its own
-    # (no drift from rounding); path 1 then follows the *rounded* level 6, since path 1 has
-    # fine DAC steps and the 5 -> 6 step should come out right
     new = {l["level"]: l["dac"] for l in levels if l["path"] == 3}
-    t = light(levels[first3 - 1])
     first2 = min(l["level"] for l in levels if l["path"] == 2)
-    for i in range(first3 - 1, 0, -1):
-        l = levels[i - 1]
-        t = t / ratio(i + 1)
-        if l["path"] == 1:
-            if not have12:
-                new[i] = l["dac"]       # unknown path 1 -> 2 gain: leave path 1 as it is
-                continue
-            if i == first2 - 1:
-                t = light(levels[first2 - 1], new[first2]) / ratio(first2)
-            if solve(l, t) > 1023:      # path 1 can't reach: top it out, the rest follows
-                t = light(l, 1023)
-        new[i] = solve(l, t)
+    if have12:
+        # Two anchors: path 1's top (level 5 at DAC 1023 can't get brighter) and path 3 (level 51).
+        # The design ratios of levels 6 .. 51 are all scaled by the same small factor, so the
+        # light goes from one anchor to the other along the ramp's curve.
+        lo, hi = first2 - 1, first3
+        new[lo] = levels[lo - 1]["dac"]
+        t_lo, t_hi = light(levels[lo - 1]), light(levels[hi - 1])
+        prod = math.prod(ratio(i) for i in range(lo + 1, hi + 1))
+        scale = (t_hi / t_lo / prod) ** (1.0 / (hi - lo))
+        # exact light per level, then pick each DAC within +-1 of exact so the step ratios are as
+        # even as possible (dynamic programming over the choices per level; the DAC steps at
+        # the bottom of path 2 are coarse, and rounding each level alone makes the steps alternate)
+        want = {lo: t_lo}
+        for i in range(lo + 1, hi + 1):
+            want[i] = want[i - 1] * ratio(i) * scale
+        def exact(l, t):
+            return (t + o12) / vf(l) if l["path"] == 2 else t * G12 / vf(l)
+        mid = list(range(lo + 1, hi))
+        cands = {i: [c for c in range(math.floor(exact(levels[i - 1], want[i])) - 1,
+                                      math.ceil(exact(levels[i - 1], want[i])) + 2) if 1 <= c <= 1023]
+                 for i in mid}
+        def err(i, la, lb):     # log error of step i (level i-1 -> i)
+            return (math.log(lb / la) - math.log(ratio(i) * scale)) ** 2
+        def err_first(c):       # level 5 may go down (finely, on path 1) but not up
+            lc = light(levels[mid[0] - 1], c)
+            return err(mid[0], min(t_lo, lc / (ratio(mid[0]) * scale)), lc)
+        best = {c: (err_first(c), [c]) for c in cands[mid[0]]}
+        for i in mid[1:]:
+            nb = {}
+            for c in cands[i]:
+                lc = light(levels[i - 1], c)
+                nb[c] = min((cost + err(i, light(levels[i - 2], path[-1]), lc), path + [c])
+                            for cost, path in best.values())
+            best = nb
+        cost, path = min((cost + err(hi, light(levels[hi - 2], path[-1]), t_hi), path)
+                         for cost, path in best.values())
+        new.update(zip(mid, path))
+        # level 5 down to the exact ratio to level 6, where that is below path 1's maximum
+        t5 = light(levels[mid[0] - 1], new[mid[0]]) / (ratio(mid[0]) * scale)
+        if t5 < t_lo:
+            new[lo] = round(t5 * G12 / vf(levels[lo - 1]))
+        for i in range(1, lo):
+            new[i] = levels[i - 1]["dac"]   # path 1 keeps its own curve
+        print(f"two anchors (levels {lo} and {hi}): every step {lo + 1}..{hi} x{scale:.5f}")
+    else:
+        # path 2 from the path 3 anchor down (design ratios), each level rounded on its own;
+        # unknown path 1 -> 2 gain: path 1 stays as it is
+        t = light(levels[first3 - 1])
+        for i in range(first3 - 1, 0, -1):
+            l = levels[i - 1]
+            t = t / ratio(i + 1)
+            new[i] = l["dac"] if l["path"] == 1 else solve(l, t)
     bad = [i for i, d in new.items() if d is None or not (1 <= d <= 1023)]
     if bad:
         sys.exit(f"DAC out of range for levels {bad}: {[new[i] for i in bad]}")
