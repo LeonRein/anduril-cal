@@ -39,8 +39,10 @@ camera exposure differs (1× and 8×), so the analysis gets both the bright and 
 
 The app locks focus and white balance, waits for the light's 10 s preview, sets the exposure itself,
 records, and stops on its own. Share the recordings to the laptop (e.g. to yourself by mail /
-Drive) into `~/checkout/anduril-cal/data/`. Nothing in the setup may move between the two passes
-of a run. Single passes can be repeated under "Advanced".
+Drive) into `~/checkout/anduril-cal/data/`. Pressing the button may shake things a little: that is
+fine, the exposure is set only during the preview, and each pass calibrates itself (a slightly
+different position in pass 2 is fine too). What must not happen is movement during the 3–4 minutes
+of measurement after the preview. Single passes can be repeated under "Advanced".
 
 ## The light during a run
 

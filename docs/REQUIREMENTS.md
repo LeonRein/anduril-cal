@@ -37,7 +37,8 @@ a linear ruler (not extrapolated by a model).
   which use CUR 4:1:1, does).
 - The main LED output is proportional to the DAC value within one path and Vref (offset only on path 3,
   which is fitted).
-- The light does not move relative to the camera between the 1× and 8× pass of one run.
+- The light does not move relative to the camera during a pass after its preview (between passes it may:
+  each pass has its own rulers, and the exponential curve is merged with a fitted scale).
 
 ## Not in scope
 
