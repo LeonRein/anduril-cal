@@ -27,21 +27,22 @@ def robust_mean(x):
     return m, eff * sd / np.sqrt(n)
 
 
-# Main LED steps that switch to a higher power path (1 -> 2, 2 -> 3) settle slowly: the calibration
+# Main LED steps that switch from power path 1 to path 2 settle slowly: the calibration
 # firmware sets the DAC to 0 between steps, and at low DAC values on the new path the regulator
 # needs up to ~180 ms to come back (measured: path 2 DAC 4 is dark for ~100 ms after path 1,
-# DAC 17 for ~30 ms).  Those steps use only the time after SETTLE_MS, up to 95 % of the step.
+# DAC 17 for ~30 ms).  Those steps use only the time after SETTLE_MS, up to 90 % of the step
+# (the usual end margin, for timing errors and frames that straddle the next step).
 SETTLE_MS = 190.0
-SETTLE_END = 0.95
+SETTLE_END = 0.9
 
 
 def settles_slowly(steps, i):
-    """main LED step i comes right after a main LED step on a lower power path"""
+    """main LED step i is on path 2 right after a main LED step on path 1"""
     if i == 0:
         return False
     a, b = steps[i - 1], steps[i]
-    return (a.get("kind") == 2 and b.get("kind") == 2 and a.get("path") is not None
-            and b.get("path") is not None and b["path"] > a["path"])
+    # (only path 1 -> 2 showed this; path 3 settles within the usual margin)
+    return a.get("kind") == 2 and b.get("kind") == 2 and a.get("path") == 1 and b.get("path") == 2
 
 
 def step_windows(seq, model, fraction=WINDOW_FRACTION):

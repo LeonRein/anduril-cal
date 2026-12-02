@@ -72,7 +72,8 @@ TRUTH = dict(
     vref_ratio=2.441,      # true 2.5 V / 1.024 V reference ratio
     r23=123.0,             # path 3 per DAC count / path 2 per DAC count (same vref)
     d0_path3=0.4,          # path 3 offset (DAC counts)
-    r12=230.0,             # path 2 per DAC count / path 1 per DAC count (same vref)
+    r12=120.0,             # path 2 per DAC count / path 1 per DAC count (same vref); second session:
+                           # about 107 (DAC 4) .. 136 (DAC 7)
     led_drift=-0.01,       # relative LED output change over the run
 )
 
