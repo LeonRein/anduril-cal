@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111">
 <title>anduril-cal recorder</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <header>
-  <h1>anduril-cal recorder <small>v4</small></h1>
+  <h1>anduril-cal recorder <small>v5</small></h1>
 </header>
 
 <main>
   <section id="guide">
     <div id="statusBox">
+      <p id="passLine" hidden></p>
       <p id="status">Loading…</p>
       <p id="expLine"></p>
       <p id="statusDetail"></p>
@@ -23,11 +24,10 @@
     </div>
 
     <div id="passes">
-      <button class="pass" data-seq="aux" data-kind="short">Aux – pass 1 (short)</button>
-      <button class="pass" data-seq="aux" data-kind="long">Aux – pass 2 (long)</button>
-      <button class="pass" data-seq="main" data-kind="short">Main – pass 1 (short)</button>
-      <button class="pass" data-seq="main" data-kind="long">Main – pass 2 (long)</button>
+      <button class="seqBtn" data-seq="aux">Aux LEDs<small>light: 1C, twice</small></button>
+      <button class="seqBtn" data-seq="main">Main LED<small>light: 2C, twice</small></button>
     </div>
+    <p class="hint">Each button records two passes of the same sequence: first with 1× exposure, then with 8× exposure.</p>
   </section>
 
   <section id="view">
@@ -57,6 +57,17 @@
   <details id="advanced">
     <summary>Advanced</summary>
 
+    <fieldset id="redoRow">
+      <legend>Redo a single pass</legend>
+      <div class="row">
+        <button class="pass" data-seq="aux" data-kind="1x">Aux 1×</button>
+        <button class="pass" data-seq="aux" data-kind="8x">Aux 8×</button>
+        <button class="pass" data-seq="main" data-kind="1x">Main 1×</button>
+        <button class="pass" data-seq="main" data-kind="8x">Main 8×</button>
+      </div>
+      <p class="hint">8× starts from this session's 1× exposure if there is one.</p>
+    </fieldset>
+
     <fieldset id="camRow">
       <legend>Camera</legend>
       <div class="row">
@@ -72,9 +83,9 @@
         <label>Preset
           <select id="preset">
             <option value="">–</option>
-            <option value="8">short (8 ms)</option>
-            <option value="16">medium (16 ms)</option>
-            <option value="32">long (32 ms)</option>
+            <option value="8">8 ms</option>
+            <option value="16">16 ms</option>
+            <option value="32">32 ms</option>
           </select>
         </label>
         <button id="btnApply">Apply</button>
@@ -107,6 +118,6 @@
   </details>
 </main>
 
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

@@ -1,13 +1,18 @@
-"""Combine the results of several recordings of the same sequence (e.g. short and long exposure).
+"""Combine the results of several recordings of the same sequence (e.g. 1x and 8x exposure).
 
 Scalar results: among the valid estimates (unsaturated, enough signal), take the most precise ones
 (standard error within 3x of the best) and average them with inverse-variance weights.
-Exp curve: recordings without unsaturated anchors (long exposure) are scaled onto the reference
-recording (the one normalized by its anchors) in the overlap, then combined per p like scalars.
+Exp curve: every block with exponential PWM steps (green exp-curve, red exp-low-red, ...) of every
+recording is one series. Series normalized by their anchors define the reference; series without
+unsaturated anchors (long exposure) are scaled onto it in the overlap; then all are combined per p
+like scalars. The curve is assumed to be the same for every LED (checked: red / green in the
+overlap). Key values (p = 2, 6, 24, 75, 127, 150) are measured where possible, else extrapolated
+with a model fitted on the measured range (see expmodel.py).
 """
 
 import numpy as np
 
+from .expmodel import fit_models
 from .measure import estimate, fit_gain_offset
 
 KEEP_FACTOR = 3.0
@@ -28,53 +33,139 @@ def combine(ests, labels):
     return out
 
 
-def _exp_points(a):
-    pts = a["results"]["exp_curve"]["points"]
-    return {p["p"]: p for p in pts}
+KEY_P = (2, 6, 24, 75, 127, 150)      # loneoceans' standby rows (24: default "low"), breathing
+
+
+def _stitch(series_pts, ref):
+    """log scale of a series onto the reference curve in the overlap: (scale, sigma, n)"""
+    lr, w = [], []
+    for p, q in series_pts.items():
+        r = ref.get(p)
+        if r and r["valid"] and q["valid"]:
+            s1, s2 = r["sigma"] / r["f"], q["sigma"] / q["f"]
+            if s1 < 0.02 and s2 < 0.02:
+                lr.append(np.log(r["f"] / q["f"])); w.append(1 / (s1 ** 2 + s2 ** 2))
+    if len(lr) < 3:
+        return None, None, len(lr)
+    lr, w = np.array(lr), np.array(w)
+    m = float(np.sum(w * lr) / w.sum())
+    sd = float(np.sqrt(np.sum(w * (lr - m) ** 2) / w.sum() / max(len(lr) - 1, 1)))
+    return float(np.exp(m)), max(sd, float(1 / np.sqrt(w.sum()))), len(lr)
+
+
+def _combine_points(entries):
+    """entries: list of (label, {p: point}, scale, scale_sigma) -> {p: merged point}"""
+    out = {}
+    ps = sorted({p for _, pts, _, _ in entries for p in pts})
+    for p in ps:
+        ests, labs = [], []
+        for lab, pts, sc, ss in entries:
+            q = pts.get(p)
+            if q is None or not q["valid"] or sc is None:
+                continue
+            ests.append(estimate(q["f"] * sc, np.hypot(q["sigma"] * sc, q["f"] * sc * ss)))
+            labs.append(lab)
+        e = combine(ests, labs)
+        out[p] = dict(p=p, f=e["value"], sigma=e["sigma"], valid=e["valid"], sources=e["sources"])
+    return out
 
 
 def merge_exp_curve(analyses, labels):
-    curves = [_exp_points(a) for a in analyses]
-    anchored = [a["results"]["exp_curve"]["normalization"] == "anchors" for a in analyses]
-    nvalid = [sum(1 for p in c.values() if p["valid"]) for c in curves]
-    ref = max(range(len(curves)), key=lambda i: (anchored[i], nvalid[i]))
-    scales, notes = [], []
-    for i, c in enumerate(curves):
-        if i == ref:
-            scales.append(dict(label=labels[i], scale=1.0, sigma=0.0, n_overlap=None, reference=True))
+    """one f(p) from all exp series (blocks, LEDs) of all recordings; the curve is assumed to be the
+    same for every LED and setting (checked in the overlap: ratio red / green)"""
+    series = []
+    for a, lab in zip(analyses, labels):
+        for s in a["results"]["exp_series"]:
+            series.append(dict(label=f"{lab}: {s['block']} ({s['led']})", rec=lab, block=s["block"],
+                               led=s["led"], anchored=s["normalization"] == "anchors",
+                               normalization=s["normalization"],
+                               pts={q["p"]: q for q in s["points"]}))
+    notes = []
+    # series without anchors are scaled onto the anchored series of the same LED (slow drift);
+    # never across LEDs, so that the red / green comparison below stays independent
+    refs = {}
+    for led in {s["led"] for s in series}:
+        anchored = [s for s in series if s["anchored"] and s["led"] == led]
+        if anchored:
+            refs[led] = _combine_points([(s["label"], s["pts"], 1.0, 0.0) for s in anchored])
+    for s in series:
+        if s["anchored"]:
+            s.update(scale=1.0, scale_sigma=0.0, n_overlap=None, stitched=False)
             continue
-        lr, w = [], []
-        for p, q in c.items():
-            r = curves[ref].get(p)
-            if r and r["valid"] and q["valid"]:
-                s1, s2 = r["sigma"] / r["f"], q["sigma"] / q["f"]
-                if s1 < 0.02 and s2 < 0.02:
-                    lr.append(np.log(r["f"] / q["f"])); w.append(1 / (s1 ** 2 + s2 ** 2))
-        if len(lr) >= 3:
-            lr, w = np.array(lr), np.array(w)
-            m = float(np.sum(w * lr) / w.sum())
-            sd = float(np.sqrt(np.sum(w * (lr - m) ** 2) / w.sum() / max(len(lr) - 1, 1)))
-            scales.append(dict(label=labels[i], scale=float(np.exp(m)), sigma=max(sd, 1 / np.sqrt(w.sum())),
-                               n_overlap=len(lr), reference=False))
+        sc, ss, n = _stitch(s["pts"], refs[s["led"]]) if s["led"] in refs else (None, None, 0)
+        if sc is None:
+            # still normalized by its own linear ruler: usable, but slow drift is not corrected
+            s.update(scale=1.0, scale_sigma=0.0, n_overlap=n, stitched=False)
+            if any(q["valid"] for q in s["pts"].values()):
+                notes.append(f"{s['label']}: normalized by its own linear ruler (no anchored series of this "
+                             "LED to scale it onto; slow drift between ruler and exp steps not corrected)")
         else:
-            if anchored[i]:
-                scales.append(dict(label=labels[i], scale=1.0, sigma=0.0, n_overlap=len(lr), reference=False))
-            else:
-                scales.append(dict(label=labels[i], scale=None, sigma=None, n_overlap=len(lr), reference=False))
-                notes.append(f"{labels[i]}: no overlap with the reference exp curve, not used")
-    merged = []
-    for p in range(256):
-        ests, labs = [], []
-        for i, c in enumerate(curves):
-            q = c.get(p)
-            sc = scales[i]["scale"]
-            if q is None or sc is None or not q["valid"]:
-                continue
-            ests.append(estimate(q["f"] * sc, np.hypot(q["sigma"] * sc, q["f"] * sc * scales[i]["sigma"])))
-            labs.append(labels[i])
-        e = combine(ests, labs)
-        merged.append(dict(p=p, f=e["value"], sigma=e["sigma"], valid=e["valid"], sources=e["sources"]))
-    return dict(reference=labels[ref], scales=scales, points=merged, notes=notes)
+            s.update(scale=sc, scale_sigma=ss, n_overlap=n, stitched=True)
+    merged = _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"]) for s in series])
+    points = [merged[p] for p in sorted(merged)]
+
+    # same curve for all LEDs? per-LED curves and their ratio in the overlap
+    leds = sorted({s["led"] for s in series})
+    per_led = {led: _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"])
+                                     for s in series if s["led"] == led]) for led in leds}
+    led_check = None
+    if len(leds) >= 2 and "g" in leds:
+        other = [x for x in leds if x != "g"][0]
+        rows = []
+        for p in sorted(per_led[other]):
+            a_, b_ = per_led[other][p], per_led["g"].get(p)
+            if a_["valid"] and b_ and b_["valid"]:
+                r = a_["f"] / b_["f"]
+                sr = r * np.hypot(a_["sigma"] / a_["f"], b_["sigma"] / b_["f"])
+                rows.append(dict(p=p, ratio=float(r), sigma=float(sr)))
+        if rows:
+            r = np.array([x["ratio"] for x in rows])
+            sr = np.array([x["sigma"] for x in rows])
+            w = 1 / sr ** 2
+            m = float(np.sum(w * r) / w.sum())
+            chi2 = float(np.sum(((r - m) / sr) ** 2) / max(len(r) - 1, 1))
+            led_check = dict(leds=f"{other}/g", n=len(rows), p_range=[rows[0]["p"], rows[-1]["p"]],
+                             mean_ratio=m, sigma=float(1 / np.sqrt(w.sum()) * np.sqrt(max(chi2, 1))),
+                             chi2_reduced=chi2, points=rows)
+        else:
+            notes.append(f"no overlap between the {other} and g exp curves: the same-curve assumption "
+                         "could not be checked")
+    model_info, preds, chosen = fit_models(points)
+    key = key_values(merged, model_info, preds, chosen)
+    return dict(series=[{k: v for k, v in s.items() if k != "pts"} for s in series], points=points,
+                led_check=led_check, model=model_info, key_values=key, notes=notes)
+
+
+def key_values(merged, model_info, preds, chosen, key_p=KEY_P):
+    """f(p) and the linear PWM equivalent q = 255 f(p) for the key p values: measured where the merged
+    curve has a valid value, otherwise extrapolated with the chosen model (marked)"""
+    rows = []
+    for p in key_p:
+        m = merged.get(p)
+        row = dict(p=p)
+        model_vals = {}
+        for name, pred in preds.items():
+            v, s = pred([p])
+            model_vals[name] = dict(f=float(v[0]), sigma=float(s[0]))
+        row["models"] = model_vals
+        if m and m["valid"]:
+            row.update(status="measured", f=m["f"], sigma=m["sigma"], sources=m["sources"])
+        elif chosen:
+            mv = model_vals[chosen]
+            alt = [v["f"] for n, v in model_vals.items() if n != chosen]
+            diff = float(abs(alt[0] - mv["f"])) if alt else 0.0
+            # sigma: statistical (model assumed) and the difference to the other model, combined
+            row.update(status=f"extrapolated ({chosen}, fitted on p {model_info['fit_range'][0]}–"
+                              f"{model_info['fit_range'][1]})",
+                       f=mv["f"], sigma=float(np.hypot(mv["sigma"], diff)),
+                       sigma_statistical=mv["sigma"], model_difference=diff)
+        else:
+            row.update(status="not measured", f=None, sigma=None)
+        if row["f"] is not None:
+            row["q"] = 255 * row["f"]
+            row["q_sigma"] = 255 * row["sigma"]
+        rows.append(row)
+    return rows
 
 
 def merge_aux(analyses, labels):
@@ -84,16 +175,6 @@ def merge_aux(analyses, labels):
                              q_match=combine([r["ranges"][k]["q_match"] for r in R], labels),
                              nominal=R[0]["ranges"][k]["nominal"])
                      for k in R[0]["ranges"]}
-    rows = []
-    for j, row in enumerate(R[0]["lone_rows"]["rows"]):
-        p = row["p"]
-        per = [next(x for x in r["lone_rows"]["rows"] if x["p"] == p) for r in R]
-        frac = combine([x.get("fraction", x) for x in per], labels)
-        qe = combine([x.get("q_equivalent", x) for x in per], labels)
-        e = next((pt for pt in out["exp_curve"]["points"] if pt["p"] == p), None)
-        rows.append(dict(p=p, fraction=frac, q_equivalent=qe,
-                         exp_curve_f=e["f"] if e else None, exp_curve_sigma=e["sigma"] if e else None))
-    out["lone_rows"] = rows
     return out
 
 

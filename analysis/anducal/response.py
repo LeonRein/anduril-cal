@@ -18,7 +18,7 @@ continued linearly (flagged). The fit covariance gives the curve's own uncertain
 
 import numpy as np
 
-from .io import AUX, MAIN
+from .io import AUX, LEDS, MAIN, aux_led
 
 MIN_SIGNAL = 0.3        # camera counts above dark
 MIN_SNR = 4.0
@@ -162,27 +162,36 @@ def fit_curve(u, logx, sig_dy_rel, gid, n_groups, tau=None, du=KNOT_SPACING, pen
 
 # ---------------- ruler groups ----------------
 
-def ruler_groups(seq):
-    """{group key: [(step index, x), ...]}, and the primary group key"""
+PRIMARY = {"aux": ("ruler-pwm", "5mA", "G15"), "main": ("all", "path2", "1.024V")}
+
+
+def ruler_groups(seq, step_mask=None):
+    """{group key: [(step index, x), ...]}, and the preferred primary group key.
+    step_mask: only these steps (the steps measured with one camera channel)."""
     groups = {}
     for i, s in enumerate(seq["steps"]):
+        if step_mask is not None and not step_mask[i]:
+            continue
         if s["block"] in ("preview",) or s["block"].startswith("sync") or s["tag"] == "anchor":
             continue
         if s["kind"] == AUX and s["linear"]:
             if s["block"] == "ruler-cur":      # CUR linearity is checked, not assumed
                 continue
-            q, c = s["pwm"][1], s["cur"][1]
-            if q > 0 and c > 0:
-                groups.setdefault((s["block"], f"{s['imax']}mA", f"cur{c}"), []).append((i, q))
+            led = aux_led(s)
+            if led is None:
+                continue
+            q, c = s["pwm"][led], s["cur"][led]
+            if q > 0:
+                groups.setdefault((s["block"], f"{s['imax']}mA", f"{LEDS[led].upper()}{c}"), []).append((i, q))
         elif s["kind"] == MAIN and s["path"] in (1, 2) and s["dac"] > 0:   # path 3 has an offset
             # main: one group per path and Vref across all blocks (a single block does not span
             # enough range; the main LED at these low currents does not drift noticeably)
             groups.setdefault(("all", f"path{s['path']}", "2.5V" if s["vref"] else "1.024V"),
                               []).append((i, s["dac"]))
     groups = {k: v for k, v in groups.items() if len({x for _, x in v}) >= 2}
-    primary = ("ruler-pwm", "5mA", "cur15") if seq["name"] == "aux" else ("all", "path2", "1.024V")
-    if primary not in groups:
-        primary = max(groups, key=lambda k: len(groups[k]))
+    primary = PRIMARY.get(seq["name"])
+    if primary not in groups and groups:
+        primary = max(groups, key=lambda k: (len(groups[k]), max(x for _, x in groups[k])))
     return groups, primary
 
 
@@ -193,13 +202,16 @@ def point_valid(stats, i):
             and dy > MIN_SIGNAL and dy > MIN_SNR * se)
 
 
-def build_response(seq, stats, fit_drift=None):
+def build_response(seq, stats, fit_drift=None, step_mask=None):
     """fit the camera response; returns (Curve, info with the ruler points per group).
     fit_drift (default: main sequence only, where ruler groups span several blocks): fit a common
-    linear LED drift over the sequence; light values then refer to the sequence start."""
+    linear LED drift over the sequence; light values then refer to the sequence start.
+    step_mask: use only these steps (one camera channel)."""
     if fit_drift is None:
         fit_drift = seq["name"] == "main"
-    groups, primary = ruler_groups(seq)
+    groups, primary = ruler_groups(seq, step_mask)
+    if not groups:
+        raise ValueError("no ruler steps for this camera channel")
     pts = {}
     for key, members in groups.items():
         ok = [(i, x) for i, x in members if point_valid(stats, i)]

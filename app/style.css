@@ -56,17 +56,22 @@ button.stop {
 [hidden] { display: none !important; }
 
 #passes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-button.pass {
-  min-height: 72px;
-  font-size: 17px;
+button.seqBtn {
+  min-height: 88px;
+  font-size: 20px;
   font-weight: 600;
   border-radius: 8px;
   background: #23324a;
   border-color: #3b5a85;
 }
-button.pass.done { background: #1d3a26; border-color: #2f6b40; }
-button.pass.done::after { content: ' – done'; font-weight: 400; color: var(--muted); }
+button.seqBtn small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 4px; }
+button.seqBtn.done { background: #1d3a26; border-color: #2f6b40; }
+button.seqBtn.done::after { content: 'done'; display: block; font-size: 13px; font-weight: 400; color: var(--ok); }
+button.seqBtn.running { background: var(--warn); border-color: var(--warn); color: #000; opacity: 1; }
+button.seqBtn.running small { color: #000; }
+button.pass.done { border-color: var(--ok); }
 button.pass.running { background: var(--warn); border-color: var(--warn); color: #000; opacity: 1; }
+#passLine { margin: 0 0 4px; color: var(--muted); font-size: 13px; font-weight: 600; text-transform: none; }
 button:disabled { opacity: .45; cursor: default; }
 
 #videoWrap { position: relative; width: 100%; background: #000; min-height: 60px; }

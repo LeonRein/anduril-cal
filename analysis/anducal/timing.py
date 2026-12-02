@@ -99,7 +99,8 @@ def binarize(v):
     return np.where(v > thr, 1.0, -1.0), thr
 
 
-def coarse_sync(t, v, seq, rate_tolerance=0.06):
+def coarse_sync(t, v, seq, rate_tolerance=0.06, hint_t0=None, hint_window_ms=2500.0):
+    """hint_t0: approximate time of step 0 (the app's previewStartT); limits the start search"""
     b, thr = binarize(v)
     nominal = float(seq.get("tick_hz_nominal", 64))
     # the grid starts well before the first frame (no information there: 0), so that a template
@@ -117,10 +118,15 @@ def coarse_sync(t, v, seq, rate_tolerance=0.06):
     for f in np.arange(1 - rate_tolerance, 1 + rate_tolerance + 1e-9, 0.0015):
         r = nominal * f
         sc = _xcorr(bg, _template(seq, ks0, ks1, r))
+        if hint_t0 is not None:
+            t0 = tg - ks0 * 1000.0 / r            # time of step 0 for each template position
+            sc = np.where(np.abs(t0 - hint_t0) <= hint_window_ms, sc, -np.inf)
         j = int(np.argmax(sc))
         if sc[j] > best[0]:
             best = (sc[j], r, tg[j])
     score_s, r_s, t_s = best
+    if r_s is None:
+        raise ValueError("start sync not found")
 
     ke0, ke1 = _block_range(seq, "sync-end", dark_before=True)
     t_pred = t_s + (ke0 - ks0) * 1000.0 / r_s
@@ -199,10 +205,22 @@ def fit_quadratic(k, tt, total, quadratic=True):
     return c, res, keep
 
 
-def find_timing(rec, seq, channel, iterations=2, quadratic=True):
-    """time model of the sequence in the recording, plus diagnostics"""
+def find_timing(rec, seq, channel="sum", iterations=2, quadratic=True):
+    """time model of the sequence in the recording, plus diagnostics. The default signal is
+    R + G + B, which shows the steps of every LED."""
     t, v = rec.t, rec.channel(channel)
-    model, info = coarse_sync(t, v, seq)
+    hint = rec.preview_start_t
+    if hint is not None and not (t[0] - 5000 <= hint <= t[-1]):
+        hint = None
+    try:
+        model, info = coarse_sync(t, v, seq, hint_t0=hint)
+    except ValueError:
+        if hint is None:
+            raise
+        model, info = coarse_sync(t, v, seq)
+        info["warning"] = "sync not found near the app's previewStartT; searched the whole recording"
+    if hint is not None:
+        info["preview_start_hint_ms"] = float(hint)
     total = seq["total_ticks"]
     # grow the fitted region from both ends (start and end are pinned by the syncs; in the middle a
     # drifting clock can be off by many ticks before the quadratic term is known)
@@ -225,4 +243,6 @@ def find_timing(rec, seq, channel, iterations=2, quadratic=True):
                     residual_rms_ms=float(np.sqrt(np.mean(res[keep] ** 2))),
                     boundary_ticks=k.tolist(), boundary_residual_ms=res.tolist())
     info.update(model.summary())
+    if hint is not None:
+        info["preview_start_minus_hint_ms"] = float(model.t(0) - hint)
     return model, info

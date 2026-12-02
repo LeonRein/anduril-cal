@@ -111,10 +111,12 @@ def dark_level(seq, stats, t_mid):
 
 
 def segment(rec, seq, model, channel):
-    """per-step table: frame statistics for the analysis channel and the dark level"""
+    """per-step table: frame statistics for one camera channel and its dark level.
+    Frames before the app's exposure lock are not used."""
     lo, hi, mid = step_windows(seq, model)
-    v = rec.channel(channel)
-    st = window_stats(rec.t, v, lo, hi, rec.sat)
+    m = rec.locked
+    v = rec.channel(channel)[m]
+    st = window_stats(rec.t[m], v, lo, hi, rec.sat[m])
     floor = noise_floor(st)
     st["sem"] = shrink_sem(st, floor)
     dark, dark_idx, dark_se = dark_level(seq, st, mid)

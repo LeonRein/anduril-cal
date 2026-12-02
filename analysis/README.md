@@ -1,21 +1,30 @@
 # analysis
 
 Turns camera recordings of the calibration sequences into light ratios: the aw2016 exponential PWM
-curve, linear equivalents of loneoceans' standby rows, the aw2016 current range ratios, the Lume10
-power path ratios and offsets, the Vref ratio and the main LED ramp.
+curve and the linear equivalents of the key PWM values (loneoceans' standby rows p = 2, 6, 24, 75 and
+p = 127, 150), the aw2016 current range ratios, the Lume10 power path ratios and offsets, the Vref
+ratio and the main LED ramp.
 
 ## Usage
 
 From the repository root:
 
 ```bash
-uv run analysis/run.py data/aux-short.json data/aux-long.json --sequence sequences/aux.json --out results/
-uv run analysis/run.py data/main-short.json data/main-long.json --sequence sequences/main.json --out results/
+uv run analysis/run.py data/aux-1x.json data/aux-8x.json --sequence sequences/aux.json --out results/
+uv run analysis/run.py data/main-1x.json.txt data/main-8x.json.txt --sequence sequences/main.json --out results/
 ```
 
-One or more recordings of the same sequence (typically a short and a long exposure). Options:
-`--channel g|r|b|luma` (default `g`), `--name` (output base name, default: the sequence name),
+One or more recordings of the same sequence (the app's 1× and 8× exposure passes). Files are read by
+content, so the app's `.json.txt` fallback works too. Options: `--channel g|r|b|luma|max` (camera
+channel for the main LED; default: the recording's `channel` if r/g/b, else g; aux steps always use
+the channel of their LED's color), `--name` (output base name, default: the sequence name),
 `--no-drift` (constant MCU tick rate).
+
+App v4 fields that are used: `sequence` (must match `--sequence`), `pass` ("1x"/"8x", older "short"/
+"long", shown as "1× exposure"/"8× exposure"), `exposureFactor` (reported), `previewStartT` (narrows
+the sync search), `aeLog` (frames up to its last entry, the exposure lock, are not used for any
+measurement; setting changes before the lock are expected), `lockedSettings` (compared with
+`settingsEnd`), `aeConverged`, `channel`, `stopReason` and `notes` (reported).
 
 Output in `--out`:
 
@@ -37,19 +46,23 @@ uv run pytest
 ## Method
 
 1. **Timing.** The MCU tick (nominal 64 Hz) may be off by several percent and the recording starts
-   at an unknown time. The signal is binarized (bright / dark) and cross-correlated with the predicted
+   at an unknown time. The signal (R + G + B, which shows every LED) is binarized (bright / dark) and cross-correlated with the predicted
    on/off pattern of the start sync (dark start wait, preview, dark, 3 flashes, dark) over tick rates
    ±6 %, then with the end sync (dark, 2 flashes, dark) near its predicted position. Then a fine fit:
    at every step boundary with enough contrast the time where the signal crosses half way between
    the two step levels is one observation; a robust fit `t(tick) = c0 + c1 u + c2 u²` (linear drift
    of the tick rate) over a few hundred boundaries, grown from both ends towards the middle.
-2. **Segmentation.** Only the middle 60 % of every step; 20 % trimmed mean per step. The standard
+2. **Segmentation.** Every step is measured in one camera channel: aux steps driving one LED (from
+   CUR, not from block names) in the channel of that color, main steps in the main channel. Each
+   channel has its own dark level and camera response. Only frames after the exposure lock, only the
+   middle 60 % of every step; 20 % trimmed mean per step. The standard
    error uses the step's own frame spread, shrunk towards the typical spread of steps at the same
    level. Dark level: DARK steps, interpolated in time, subtracted.
-3. **Camera response** (per recording, from the recording itself). Ruler steps have light ∝ a known
-   setting: aux linear PWM q (grouped per block, IMAX and CUR), main DAC within one power path and
-   Vref (paths 1 and 2; path 3 has an offset). Units: aux = linear PWM q at 5 mA, CUR 15 (block
-   `ruler-pwm`); main = DAC counts of path 2 at 1.024 V. One weighted least-squares fit gives a smooth
+3. **Camera response** (per recording and camera channel, from the recording itself). Ruler steps
+   have light ∝ a known setting: aux linear PWM q (grouped per block, IMAX, LED and CUR), main DAC
+   within one power path and Vref (paths 1 and 2; path 3 has an offset). Units: green = linear PWM q
+   at 5 mA, CUR 15 (block `ruler-pwm`); other channels: their largest ruler group (red: block
+   `exp-low-red`, 30 mA, CUR 15); main = DAC counts of path 2 at 1.024 V. One weighted least-squares fit gives a smooth
    monotone curve log(light) = h(log(camera − dark)) (cubic B-spline with a small smoothness
    penalty) and the unknown scale of every other ruler group; groups are added only if they overlap
    the range covered so far. For main, whose groups span several blocks, a common linear LED drift
@@ -57,13 +70,10 @@ uv run pytest
    dropped. Absolute results are only valid inside the ruler range; comparisons may extrapolate a
    little (near equality only local monotonicity matters).
 4. **Results.**
-   - Exp curve f(p): light of exponential PWM p / linear PWM 255 at the same setting, normalized by
-     the linear-255 anchors interpolated in time (corrects slow drift). Without unsaturated anchors
-     (long exposure) f = light / 255 ruler units, and the merge scales it onto the anchored curve in
-     the overlap.
-   - loneoceans' rows (5 mA, CUR green 1): light / (light per q of the linear rows of the same block)
-     = equivalent linear PWM q; fraction = q / 255. These are dim; the report also lists f(p) from the
-     exp curve (same p at CUR 15).
+   - Exp curve f(p): light of exponential PWM p / linear PWM 255 at the same IMAX / CUR / LED, per
+     block with exponential steps (green `exp-curve`, red `exp-low-red`), normalized by the block's
+     linear-255 anchors interpolated in time (corrects slow drift). Without unsaturated anchors (8×
+     exposure, the bright red block) by the linear ruler of the same setting (f = s / (255 · scale)).
    - Comparisons (current ranges, power paths, Vref): for every candidate,
      `rel = cand / mean(previous ref, next ref) − 1` (adjacent references cancel drift), a weighted
      line through the 12 candidates nearest the sign change, zero crossing x*.
@@ -74,10 +84,28 @@ uv run pytest
    - Ruler consistency: CUR ruler (block `ruler-cur`) linearized with the PWM ruler; 1 if both are
      linear.
 5. **Merge.** Per quantity, the valid estimates with standard error within 3× of the best one,
-   inverse-variance weighted. Uncertainties include camera noise and the response-curve fit (not
+   inverse-variance weighted. Exp curve: every block × recording is a series; series without anchors
+   are scaled onto the anchored series of the same LED in the overlap (never across LEDs); then all
+   series are combined into one f(p), assuming the curve is the same for every LED. That is checked:
+   f_red / f_green over the overlap is reported (`led_check`).
+6. **Key values** p = 2, 6, 24, 75, 127, 150: f(p) and q = 255 · f(p) with sigma, "measured" where
+   the merged curve has a value, else "extrapolated" with a model fitted on the measured range:
+   `loglinear` (ln f = a + b p) or `quant12` (exponential on a 12-bit duty grid with a 1-LSB floor),
+   whichever fits better (reduced chi², residuals reported). The sigma of an extrapolated value
+   combines the model's statistical sigma with the difference to the other model. Uncertainties include camera noise and the response-curve fit (not
    model errors such as non-linear rulers).
 
-## Assumptions
+## Assumptions and limits
+
+- **Lowest measurable f(p) ≈ 1/255.** An exponential step can only be linearized inside the camera
+  range covered by a linear ruler, and the lowest linear step at a given setting is q = 1, i.e.
+  f = 1/255. More light (the red block) does not lower this limit, so with the current sequence
+  p = 2, 6, 24, 75 (f ≈ 2.4e-4 … 2.9e-3) are extrapolated. A dim linear ruler at the same setting
+  except CUR, e.g. red 30 mA CUR (1, 0, 0) with q = 1…255 in the `exp-low-red` block, extends the
+  ruler down to 1/(15·255) ≈ 2.6e-4: then all p ≥ 1 are measured, p ≥ 24 to < 1 %, the floor
+  region (p ≤ ~21) to a few % (test `test_dim_red_ruler`, with a test-only sequence variant). This uses CUR linearity only for the stitching of the two
+  rulers' scales, which the analysis fits in the overlap, so it does not have to be exact.
+- The exponential curve is assumed to be the same for every LED channel (checked in the overlap).
 
 - Linear aw2016 PWM (LCTR.EXP = 1) and the DAC within one power path / Vref are proportional to light
   (path 3 has an offset and is not used as a ruler; path 1 and 2 offsets are assumed zero, so the
@@ -98,5 +126,6 @@ anducal/response.py  camera response from the ruler steps
 anducal/measure.py   results of one recording
 anducal/merge.py     combine recordings
 anducal/report.py    JSON, Markdown, plots
-tests/           pytest: synthetic short + long recordings, parameters recovered within 1 %
+anducal/expmodel.py  models of the exp curve for extrapolation
+tests/           pytest: synthetic 1× + 8× recordings, parameters recovered within 1 %
 ```

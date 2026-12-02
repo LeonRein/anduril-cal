@@ -2,14 +2,53 @@
 
 import json
 import pathlib
+import re
 
 import numpy as np
 
 DARK, MAIN, AUX = 1, 2, 3
+LEDS = "rgb"     # aux LED index -> camera channel of the same color
+
+
+def aux_led(step):
+    """index of the one aux LED a step drives (CUR > 0), None if none or several"""
+    on = [i for i, c in enumerate(step.get("cur") or []) if c > 0]
+    return on[0] if len(on) == 1 else None
+
+
+def pass_label(kind):
+    """the app's pass field: "1x" / "8x" (older files: "short" / "long") -> "1× exposure" / "8× exposure" """
+    if not kind:
+        return None
+    k = str(kind).strip().lower()
+    k = {"short": "1x", "long": "8x"}.get(k, k)
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*[x×]", k)
+    return f"{m.group(1)}× exposure" if m else str(kind)
+
+
+def step_channel(step, default):
+    """camera channel that measures a step: aux steps driving one LED use the camera channel of that
+    color (derived from CUR, not from block names); main steps use `default`; DARK steps: None"""
+    if step["kind"] == AUX:
+        led = aux_led(step)
+        return LEDS[led] if led is not None else default
+    if step["kind"] == MAIN:
+        return default
+    return None
 
 
 def load_json(path):
-    return json.loads(pathlib.Path(path).read_text())
+    """by content, not by extension (the app may share recordings as <name>.json.txt)"""
+    return json.loads(pathlib.Path(path).read_text(encoding="utf-8-sig"))
+
+
+def recording_name(path):
+    """file name without .json / .txt suffixes"""
+    name = pathlib.Path(path).name
+    for suf in (".txt", ".json"):
+        if name.lower().endswith(suf):
+            name = name[: -len(suf)]
+    return name
 
 
 def load_sequence(path_or_dict):
@@ -67,27 +106,71 @@ class Recording:
         self.settings_end = data.get("settingsEnd") or {}
         self.setting_changes = data.get("settingChanges") or []
 
+        # app v4 pass metadata (all optional)
+        self.sequence = data.get("sequence")
+        self.pass_kind = data.get("pass")
+        self.exposure_factor = data.get("exposureFactor")
+        self.preview_start_t = data.get("previewStartT")
+        self.app_channel = data.get("channel")
+        self.locked_settings = data.get("lockedSettings") or {}
+        self.ae_log = data.get("aeLog") or []
+        self.stop_reason = data.get("stopReason")
+        self.pass_kind = pass_label(self.pass_kind)
+        if self.pass_kind and self.pass_kind not in self.label:
+            self.label = f"{self.label} ({self.pass_kind})"
+        # the app runs its own auto exposure during the preview and locks the camera afterwards:
+        # frames before the last auto-exposure measurement have a changing exposure
+        ts = [e.get("t") for e in self.ae_log if isinstance(e, dict) and e.get("t") is not None]
+        self.t_lock = float(max(ts)) if ts else None
+        self.locked = self.t > self.t_lock if self.t_lock is not None else np.ones(len(self.t), bool)
+        if self.t_lock is not None:
+            self.notes.append(f"exposure locked at t = {self.t_lock:.0f} ms; {int((~self.locked).sum())} "
+                              "earlier frames (auto exposure) are not used for measurements")
+        if data.get("aeConverged") is False:
+            self.warnings.append("the app's auto exposure did not converge (aeConverged = false)")
+        if self.stop_reason not in (None, "complete"):
+            self.notes.append(f"recording stopped: {self.stop_reason}")
+        for n in data.get("notes") or []:
+            self.notes.append(f"app: {n}")
+
     @classmethod
     def load(cls, path):
-        return cls(load_json(path), name=pathlib.Path(path).stem)
+        return cls(load_json(path), name=recording_name(path))
 
     def channel(self, name):
         if name == "luma":   # Rec. 709 weights on the sRGB values (monotone, not linear light)
             return 0.2126 * self.r + 0.7152 * self.g + 0.0722 * self.b
+        if name == "max":
+            return np.maximum(np.maximum(self.r, self.g), self.b)
+        if name == "sum":
+            return self.r + self.g + self.b
         return getattr(self, name)
 
-    def check_settings(self, t_from, t_to):
-        """warnings about camera setting changes during [t_from, t_to] (ms)"""
-        out = []
+    def check_settings(self, t_from, t_to, t_preview_end=None):
+        """(warnings, notes) about camera setting changes during [t_from, t_to] (ms); changes before
+        the exposure lock (the app's auto exposure) are expected"""
+        warn, notes = [], []
+        n_before, n_outside = 0, 0
         for ch in self.setting_changes:
             t = ch.get("t")
-            if t is None or t_from - 1000 <= t <= t_to + 1000:
-                out.append(f"camera settings changed during the run (t = {t}): {ch.get('settings')}")
-        if not out and self.setting_changes:
-            out.append(f"{len(self.setting_changes)} camera setting changes outside the run (ignored)")
-        if self.settings_start and self.settings_end:
-            diff = {k for k in set(self.settings_start) | set(self.settings_end)
-                    if self.settings_start.get(k) != self.settings_end.get(k)}
+            if t is not None and self.t_lock is not None and t <= self.t_lock:
+                n_before += 1
+            elif t is None or t_from - 1000 <= t <= t_to + 1000:
+                warn.append(f"camera settings changed during the run (t = {t}): {ch.get('settings')}")
+            else:
+                n_outside += 1
+        if n_before:
+            notes.append(f"{n_before} camera setting changes before the exposure lock (auto exposure)")
+        if n_outside:
+            notes.append(f"{n_outside} camera setting changes outside the run (ignored)")
+        ref = self.locked_settings or self.settings_start
+        if ref and self.settings_end:
+            keys = (set(ref) & set(self.settings_end)) - {"focusWbLock"}
+            diff = {k for k in keys if ref.get(k) != self.settings_end.get(k)}
             if diff:
-                out.append(f"camera settings differ between start and end: {sorted(diff)}")
-        return out
+                warn.append(f"camera settings differ between {'lock' if self.locked_settings else 'start'} "
+                            f"and end: {sorted(diff)}")
+        if self.t_lock is not None and t_preview_end is not None and self.t_lock > t_preview_end:
+            warn.append(f"the exposure was locked {(self.t_lock - t_preview_end) / 1000:.1f} s after the end of "
+                        "the preview: steps before the lock have no usable frames")
+        return warn, notes

@@ -23,8 +23,8 @@ def test_path12(main_merged):
     for p in m["per_dac"]:
         assert p["ratio"]["valid"], p["d"]
         assert p["ratio"]["value"] == pytest.approx(tr["r12"](p["d"]), rel=TOL), p["d"]
-        # the dim path 1 -> 2 comparison comes from the long exposure
-        assert any("long" in s for s in p["ratio"]["sources"])
+        # the dim path 1 -> 2 comparison comes from the 8x exposure
+        assert any("8×" in s for s in p["ratio"]["sources"])
     assert m["fit"]["gain"]["value"] == pytest.approx(tr["path12_gain"], rel=TOL)
     assert m["fit"]["offset"]["value"] == pytest.approx(tr["path12_offset"], abs=0.1)
 

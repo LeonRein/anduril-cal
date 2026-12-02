@@ -151,6 +151,12 @@ def build_aux():
     for q in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
               128, 160, 192, 224, 255]:
         red(True, q, "ruler", q=q)
+    # a second, dim ruler (CUR 1 instead of 15): the linear rulers only reach down to
+    # q = 1 (1/255 of full), the exponential curve goes far below that; this one
+    # extends the reference ~15x lower (its scale is fitted from the overlap)
+    for q in [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
+              128, 160, 192, 224, 255]:
+        s.aux(True, 30, (1, 0, 0), (q, 0, 0), "ruler", q=q)
     for p in range(0, 101):
         if p % 32 == 0:
             red(True, 255, "anchor")

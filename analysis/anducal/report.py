@@ -31,7 +31,8 @@ def results_json(seq, analyses, files, merged):
         timing = {k: v for k, v in a["timing"].items() if k not in ("boundary_ticks", "boundary_residual_ms")}
         recs.append(dict(file=str(f), label=a["label"], channel=a["channel"], timing=timing,
                          warnings=a["warnings"], notes=a["notes"], dark=a["dark"], n_saturated_steps=a["n_saturated_steps"],
-                         response=a["response"], results=a["results"], steps=step_table(seq, a)))
+                         pass_kind=a.get("pass_kind"), exposure_factor=a.get("exposure_factor"),
+                         responses=a["responses"], results=a["results"], steps=step_table(seq, a)))
     return clean(dict(format="anduril-cal-results", version=1, sequence=seq["name"],
                       recordings=recs, merged=merged))
 
@@ -47,26 +48,92 @@ def fmt(e, digits=4, pct=False):
     return f"{v:.{digits}g} ± {s:.2g}"
 
 
+def key_values_md(ec):
+    L = ["## Key values: linear equivalents of exponential PWM p", "",
+         "f(p) = light of exponential PWM p / light of linear PWM 255 at the same IMAX / CUR; "
+         "q = 255 · f(p) is the linear PWM with the same light.", "",
+         "| p | f(p) | ± | linear q | ± | status | model values (loglinear / quant12) |",
+         "|---|---|---|---|---|---|---|"]
+    for r in ec["key_values"]:
+        mv = " / ".join(f"{v['f']:.4g}" for v in r["models"].values()) if r["models"] else ""
+        if r["f"] is None:
+            L.append(f"| {r['p']} | – | | – | | {r['status']} | {mv} |")
+            continue
+        st = r["status"] if r["status"] == "measured" else f"**{r['status']}**"
+        L.append(f"| {r['p']} | {r['f']:.5g} | {r['sigma']:.2g} | {r['q']:.4g} | {r['q_sigma']:.2g} | {st} | {mv} |")
+    if any(r["status"] != "measured" for r in ec["key_values"]):
+        L += ["", "Extrapolated values rely on the model fitted on the measured range: their ± combines the "
+                  "statistical uncertainty of the chosen model with its difference to the other model. "
+                  "See the model fit below."]
+    L.append("")
+    return L
+
+
+def exp_curve_md(ec):
+    L = ["", "## Exponential PWM curve f(p)", "",
+         "Series (blocks × recordings); series without unsaturated anchors are scaled onto the anchored "
+         "series of the same LED where they overlap:", "",
+         "| series | LED | normalization | scale | overlap points |", "|---|---|---|---|---|"]
+    for s in ec["series"]:
+        sc = f"{s['scale']:.4f} ± {s['scale_sigma']:.2g}" if s.get("stitched") else "1 (not scaled)"
+        L.append(f"| {s['label']} | {s['led']} | {s.get('normalization', '')} | {sc} | {s.get('n_overlap') or ''} |")
+    L.append("")
+    for n in ec["notes"]:
+        L.append(f"- {n}")
+    lc = ec.get("led_check")
+    if lc:
+        L += ["", f"Same curve for all LEDs? f_{lc['leds'].split('/')[0]}(p) / f_g(p) over p "
+                  f"{lc['p_range'][0]}–{lc['p_range'][1]} ({lc['n']} points): mean "
+                  f"{lc['mean_ratio']:.4f} ± {lc['sigma']:.4f}, reduced chi² {lc['chi2_reduced']:.2f}"]
+    m = ec.get("model")
+    if m:
+        L += ["", f"Models fitted on the measured range p {m['fit_range'][0]}–{m['fit_range'][1]} "
+                  f"({m['n_points']} points, relative sigma < 5 %); used for extrapolation: **{m['chosen']}**", "",
+              "| model | formula | parameters | reduced chi² | residual rms | residual max |",
+              "|---|---|---|---|---|---|"]
+        for x in m["models"]:
+            par = ", ".join(f"{k} = {v:.5g}" for k, v in x["params"].items())
+            L.append(f"| {x['name']} | `{x['formula']}` | {par} | {x['chi2_reduced']:.2f} | "
+                     f"{100 * x['residual_rms']:.2f} % | {100 * x['residual_max']:.2f} % |")
+    L += ["", "| p | f(p) | ± (rel.) | 2^(12(p/255−1)) | sources |", "|---|---|---|---|---|"]
+    for pt in ec["points"]:
+        if pt["p"] % 8 == 0 or pt["p"] in (1, 2, 3, 6, 24, 75, 127, 150, 255):
+            nom = 2.0 ** (12 * (pt["p"] / 255 - 1))
+            if pt["valid"]:
+                L.append(f"| {pt['p']} | {pt['f']:.5g} | {100 * pt['sigma'] / pt['f']:.2f} % | {nom:.5g} | "
+                         f"{', '.join(pt['sources'])} |")
+            else:
+                L.append(f"| {pt['p']} | – | – | {nom:.5g} | |")
+    L += ["", "Full table: `merged.exp_curve.points` in the JSON file."]
+    return L
+
+
 def report_md(seq, analyses, files, merged, plots):
     L = [f"# anduril-cal results: {seq['name']}", ""]
+    if seq["name"] == "aux" and "exp_curve" in merged:
+        L += key_values_md(merged["exp_curve"])
     L += ["## Recordings", "",
-          "| label | frames | tick rate (Hz) | rate drift | timing rms (ms) | dark | noise/frame | saturated steps |",
-          "|---|---|---|---|---|---|---|---|"]
+          "| label | exposure factor | frames | tick rate (Hz) | rate drift | timing rms (ms) | dark | "
+          "noise/frame | saturated steps |",
+          "|---|---|---|---|---|---|---|---|---|"]
     for a, f in zip(analyses, files):
         t = a["timing"]
         drift = (t["rate_end_hz"] / t["rate_start_hz"] - 1) * 100
-        L.append(f"| {a['label']} | {len(a['_rec_t'])} | {t['rate_hz']:.4f} | {drift:+.3f} % | "
-                 f"{t.get('residual_rms_ms', float('nan')):.1f} | {a['dark']['mean']:.2f} | "
-                 f"{a['dark']['noise_per_frame']:.3f} | {a['n_saturated_steps']} |")
+        dark = ", ".join(f"{c.upper()} {d['mean']:.2f}" for c, d in a["dark"].items())
+        noise = ", ".join(f"{c.upper()} {d['noise_per_frame']:.3f}" for c, d in a["dark"].items())
+        ef = f"{a['exposure_factor']:g}×" if a.get("exposure_factor") else "–"
+        L.append(f"| {a['label']} | {ef} | {len(a['_rec_t'])} | {t['rate_hz']:.4f} | {drift:+.3f} % | "
+                 f"{t.get('residual_rms_ms', float('nan')):.1f} | {dark} | {noise} | {a['n_saturated_steps']} |")
     L.append("")
     for a in analyses:
-        r = a["response"]
-        L.append(f"- **{a['label']}** camera response: {len(r['groups'])} ruler groups "
-                 f"({', '.join('/'.join(map(str, g['key'])) for g in r['groups'])}), "
-                 f"camera range {r['dy_range'][0]:.2f} … {r['dy_range'][1]:.1f} above dark, "
-                 f"ruler rms {100 * r['ruler_rms_rel']:.2f} %, reduced chi² {r['chi2_reduced']:.2f}"
-                 + (f", LED drift over the sequence {100 * r['led_drift']['value']:+.2f} ± "
-                    f"{100 * r['led_drift']['sigma']:.2f} %" if r.get("led_drift") else ""))
+        L.append(f"- **{a['label']}**")
+        for c, r in a["responses"].items():
+            L.append(f"  - camera response, channel {c.upper()}: {len(r['groups'])} ruler groups "
+                     f"({', '.join('/'.join(map(str, g['key'])) for g in r['groups'])}), "
+                     f"camera range {r['dy_range'][0]:.2f} … {r['dy_range'][1]:.1f} above dark, "
+                     f"ruler rms {100 * r['ruler_rms_rel']:.2f} %, reduced chi² {r['chi2_reduced']:.2f}"
+                     + (f", LED drift over the sequence {100 * r['led_drift']['value']:+.2f} ± "
+                        f"{100 * r['led_drift']['sigma']:.2f} %" if r.get("led_drift") else ""))
         for w in a["warnings"]:
             L.append(f"  - **warning:** {w}")
         for w in a["notes"]:
@@ -81,30 +148,7 @@ def report_md(seq, analyses, files, merged, plots):
             per = [fmt(a["results"]["ranges"][k]["ratio"], 5) for a in analyses]
             L.append(f"| {k} mA | {v['nominal']:.3g} | {fmt(v['ratio'], 5)} | {fmt(v['q_match'], 5)} | "
                      + " | ".join(per) + " |")
-        ec = merged["exp_curve"]
-        L += ["", "## Exponential PWM curve f(p)", "",
-              f"Fraction of linear PWM 255 at the same IMAX / CUR. Reference recording: {ec['reference']}; "
-              "scales of the other recordings (fitted in the overlap): "
-              + ", ".join(f"{s['label']} {s['scale']:.4f}" if s["scale"] else f"{s['label']} –"
-                          for s in ec["scales"]), ""]
-        for n in ec["notes"]:
-            L.append(f"- {n}")
-        L += ["| p | f(p) | ± (rel.) | 2^(12(p/255−1)) | sources |", "|---|---|---|---|---|"]
-        for pt in ec["points"]:
-            if pt["p"] % 8 == 0 or pt["p"] in (1, 2, 3, 255):
-                nom = 2.0 ** (12 * (pt["p"] / 255 - 1))
-                if pt["valid"]:
-                    L.append(f"| {pt['p']} | {pt['f']:.5g} | {100 * pt['sigma'] / pt['f']:.2f} % | {nom:.5g} | "
-                             f"{', '.join(pt['sources'])} |")
-                else:
-                    L.append(f"| {pt['p']} | – | – | {nom:.5g} | |")
-        L += ["", "Full table: `merged.exp_curve.points` in the JSON file.", "",
-              "## loneoceans' rows (5 mA, CUR green 1)", "",
-              "| exp PWM p | fraction of linear 255 | linear PWM equivalent q | f(p) from the exp curve |",
-              "|---|---|---|---|"]
-        for r in merged["lone_rows"]:
-            ef = f"{r['exp_curve_f']:.5g} ± {r['exp_curve_sigma']:.2g}" if r["exp_curve_f"] else "–"
-            L.append(f"| {r['p']} | {fmt(r['fraction'])} | {fmt(r['q_equivalent'])} | {ef} |")
+        L += exp_curve_md(merged["exp_curve"])
         L += ["", "Ruler consistency: linear PWM ruler vs CUR ruler (block ruler-cur, linearized with the PWM "
                   "ruler; s(c)/s(15) / (c/15) is 1 if both are linear):", ""]
         for a in analyses:
@@ -167,23 +211,30 @@ def make_plots(seq, analyses, merged, out, name):
     fig, axs = plt.subplots(len(analyses), 1, figsize=(14, 3.2 * len(analyses)), squeeze=False)
     for ax, a in zip(axs[:, 0], analyses):
         st = a["_stats"]
-        rec_t, rec_v = a["_rec_t"], a["_rec_v"]
+        rec, rec_t = a["_rec"], a["_rec_t"]
         t0 = a["timing"]["t0_ms"]
-        ax.plot((rec_t - t0) / 1000, rec_v, lw=0.4, color="0.5")
+        colors = dict(r="tab:red", g="tab:green", b="tab:blue")
+        for c in a["_used"]:
+            ax.plot((rec_t - t0) / 1000, rec.channel(c), lw=0.4, color=colors.get(c, "0.5"), alpha=0.6)
         ok = np.isfinite(st["mean"])
         ax.hlines(st["mean"][ok], (st["t_lo"][ok] - t0) / 1000, (st["t_hi"][ok] - t0) / 1000,
-                  color="tab:red", lw=1.5)
-        ax.set_title(f"{a['label']}: signal ({a['channel']}) and step means (middle 60 %)")
+                  color="k", lw=1.5)
+        if rec.t_lock is not None:
+            ax.axvline((rec.t_lock - t0) / 1000, color="tab:orange", lw=0.8, ls="--", label="exposure lock")
+            ax.legend(fontsize=7, loc="upper right")
+        ax.set_title(f"{a['label']}: signal ({', '.join(c.upper() for c in a['_used'])}) and step means "
+                     "(middle 60 %, each step in its channel)")
         ax.set_xlabel("s after the sequence start")
         ax.set_xlim((rec_t[0] - t0) / 1000, (rec_t[-1] - t0) / 1000)
     fig.tight_layout()
     save(fig, "timing")
 
-    # camera response
-    fig, axs = plt.subplots(2, len(analyses), figsize=(6 * len(analyses), 8), squeeze=False,
+    # camera response: one column per recording and camera channel
+    cols = [(a, c) for a in analyses for c in a["responses"]]
+    fig, axs = plt.subplots(2, len(cols), figsize=(6 * len(cols), 8), squeeze=False,
                             gridspec_kw=dict(height_ratios=[3, 1]))
-    for j, a in enumerate(analyses):
-        r, cv = a["response"], a["_curve"]
+    for j, (a, c) in enumerate(cols):
+        r, cv = a["responses"][c], a["_curves"][c]
         ax, axr = axs[0, j], axs[1, j]
         for g in r["groups"]:
             dy = np.array(g["dy"])
@@ -191,7 +242,7 @@ def make_plots(seq, analyses, merged, out, name):
             axr.semilogx(dy, 100 * np.array(g["residual"]), "o", ms=3)
         grid = np.geomspace(r["dy_range"][0] * 0.7, r["dy_range"][1] * 1.3, 300)
         ax.loglog(grid, cv(grid), "k-", lw=1)
-        ax.set_title(f"{a['label']}: camera response")
+        ax.set_title(f"{a['label']}: camera response, channel {c.upper()}", fontsize=9)
         ax.set_xlabel("camera value above dark")
         ax.set_ylabel("linear light (ruler units)")
         ax.legend(fontsize=7)
@@ -206,21 +257,32 @@ def make_plots(seq, analyses, merged, out, name):
         p = np.arange(256)
         nom = 2.0 ** (12 * (p / 255 - 1))
         fig, (ax, axr) = plt.subplots(2, 1, figsize=(10, 9), gridspec_kw=dict(height_ratios=[3, 1.3]))
-        for a, sc in zip(analyses, ec["scales"]):
-            pts = [q for q in a["results"]["exp_curve"]["points"] if q["valid"]]
-            if not pts or sc["scale"] is None:
-                continue
-            ax.semilogy([q["p"] for q in pts], [q["f"] * sc["scale"] for q in pts], ".", ms=4, label=a["label"])
+        for a, lab in zip(analyses, merged.get("recordings", [])):
+            for s in a["results"]["exp_series"]:
+                sc = next((x for x in ec["series"] if x["label"] == f"{lab}: {s['block']} ({s['led']})"), None)
+                pts = [q for q in s["points"] if q["valid"]]
+                if not pts or sc is None:
+                    continue
+                ax.semilogy([q["p"] for q in pts], [q["f"] * sc["scale"] for q in pts],
+                            "." if s["led"] == "g" else "x", ms=4, label=f"{a['label']}: {s['block']} ({s['led']})")
         mp = [q for q in ec["points"] if q["valid"]]
         pm = np.array([q["p"] for q in mp])
         fm = np.array([q["f"] for q in mp])
         sm = np.array([q["sigma"] for q in mp])
         ax.semilogy(pm, fm, "k-", lw=0.8, label="merged")
         ax.semilogy(p, nom, "--", color="0.6", lw=0.8, label="2^(12 (p/255 − 1))")
+        kv = ec["key_values"]
+        for j, r in enumerate(kv):
+            if r["f"] is None:
+                continue
+            meas = r["status"] == "measured"
+            ax.plot(r["p"], r["f"], "o", ms=8, mfc="tab:red" if meas else "none", mec="tab:red")
+            ax.annotate(f"p={r['p']}: q={r['q']:.3g}" + ("" if meas else " (extrap.)"), (r["p"], r["f"]),
+                        textcoords="offset points", xytext=(6, -12 if j % 2 else 6), fontsize=7)
         ax.set_xlabel("exponential PWM p")
         ax.set_ylabel("fraction of linear PWM 255")
-        ax.set_title("aw2016 exponential PWM curve")
-        ax.legend()
+        ax.set_title("aw2016 exponential PWM curve (circles: key values, open = extrapolated)")
+        ax.legend(fontsize=7)
         axr.errorbar(pm, fm / nom[pm], yerr=sm / nom[pm], fmt=".", ms=3, lw=0.5)
         axr.set_ylabel("merged / 2^(12 (p/255 − 1))")
         axr.set_xlabel("exponential PWM p")

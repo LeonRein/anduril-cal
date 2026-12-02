@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from .io import DARK
+from .io import DARK, LEDS, aux_led, step_channel
 from .response import build_response, linearize
 from .segment import segment
 from .timing import find_timing
@@ -133,66 +133,76 @@ def curve_diff_sigma(curve, dy, dy_ref=None):
     return float(np.sqrt(max(r @ curve.cov @ r, 0.0)))
 
 
-def aux_results(seq, stats, lin, curve):
+def _setting_key(st):
+    led = aux_led(st)
+    return (f"{st['imax']}mA", f"{LEDS[led].upper()}{st['cur'][led]}") if led is not None else None
+
+
+def exp_series(seq, stats, lin, curves, chans, rinfos, block):
+    """f(p) of the exponential PWM steps of one block: light / light of linear PWM 255 at the same
+    IMAX / CUR / LED. Normalized by the block's anchors (interpolated in time: corrects slow drift);
+    without unsaturated anchors by the linear ruler of the same setting (f = s / (255 * scale))."""
     steps = seq["steps"]
     s, sg, ok = lin["s"], lin["sigma"], lin["valid_abs"]
     tm = stats["t_mid"]
-    out = {}
-
-    # exponential PWM curve, normalized to the linear-255 anchors (interpolated in time: drift)
-    exp_idx = [i for i, st in enumerate(steps) if st["tag"] == "exp"]
-    anc = [i for i, st in enumerate(steps) if st["tag"] == "anchor" and ok[i]]
-    points = []
+    exp_idx = [i for i, st in enumerate(steps) if st["block"] == block and st["tag"] == "exp"]
+    st0 = steps[exp_idx[0]]
+    led = aux_led(st0)
+    ch = chans[exp_idx[0]]
+    curve = curves.get(ch)
+    setting = _setting_key(st0)
+    anc = [i for i, st in enumerate(steps) if st["block"] == block and st["tag"] == "anchor" and ok[i]]
+    out = dict(block=block, led=LEDS[led] if led is not None else None, channel=ch,
+               imax=st0["imax"], cur=st0["cur"][led] if led is not None else None)
+    full, full_rel, dy_ref = None, 0.0, None
     if len(anc) >= 2:
         ta, sa, sa_sig = tm[anc], s[anc], sg[anc] / s[anc]
-        norm = "anchors"
-        dy_anchor = float(np.median(stats["signal"][anc]))
+        out["normalization"] = "anchors"
+        dy_ref = float(np.median(stats["signal"][anc]))
+        out["anchor_drift"] = float(s[anc[-1]] / s[anc[0]] - 1)
     else:
-        norm = "ruler (no unsaturated anchors)"
-        dy_anchor = None
+        # the ruler group of the same setting (same block preferred) in this channel's response
+        groups = (rinfos.get(ch) or {}).get("groups", [])
+        match = [g for g in groups if tuple(g["key"][1:]) == setting]
+        match.sort(key=lambda g: g["key"][0] != block)
+        if match:
+            g = match[0]
+            full, full_rel = 255.0 * g["scale"], g.get("scale_rel_sigma", 0.0)
+            out["normalization"] = f"ruler {'/'.join(g['key'])} (no unsaturated anchors)"
+        else:
+            out["normalization"] = "none (no unsaturated anchors and no ruler of the same setting)"
+    out["anchors"] = [dict(step=i, t_ms=float(tm[i]), s=float(s[i])) for i in anc]
+    points = []
     for i in exp_idx:
         p = steps[i]["p"]
         if len(anc) >= 2:
             a = float(np.interp(tm[i], ta, sa))
             arel = float(np.interp(tm[i], ta, sa_sig))
+        elif full is not None:
+            a, arel = full, full_rel
         else:
-            a, arel = 255.0, 0.0
+            points.append(dict(p=p, step=i, f=None, sigma=None, valid=False))
+            continue
         f = s[i] / a
         # camera noise of the step and the anchor, plus the response curve between the two
-        crel = curve_diff_sigma(curve, stats["signal"][i], dy_anchor)
+        crel = curve_diff_sigma(curve, stats["signal"][i], dy_ref) if curve is not None else np.nan
         sf = abs(f) * np.sqrt((sg[i] / s[i]) ** 2 + arel ** 2 + crel ** 2) if s[i] > 0 else np.nan
         points.append(dict(p=p, step=i, f=_val(f), sigma=_val(sf),
-                          valid=bool(ok[i] and np.isfinite(f) and f > 0),
-                          below_ruler=bool(lin["below_ruler"][i]), above_ruler=bool(lin["above_ruler"][i])))
-    out["exp_curve"] = dict(normalization=norm, anchors=[dict(step=i, t_ms=float(tm[i]), s=float(s[i]))
-                                                         for i in anc], points=points)
-    if len(anc) >= 2:
-        out["exp_curve"]["anchor_drift"] = float(s[anc[-1]] / s[anc[0]] - 1)
+                           valid=bool(ok[i] and np.isfinite(f) and f > 0 and np.isfinite(sf)),
+                           below_ruler=bool(lin["below_ruler"][i]), above_ruler=bool(lin["above_ruler"][i])))
+    out["points"] = points
+    return out
 
-    # loneoceans' rows (5 mA, CUR green 1): linear equivalent q via the linear rows of the same block
-    rr = [i for i, st in enumerate(steps) if st["tag"] == "ruler-row" and ok[i]]
-    rows = []
-    if rr:
-        q = np.array([steps[i]["q"] for i in rr], dtype=float)
-        ratio = s[rr] / q
-        w = 1 / np.maximum(sg[rr] / q, 1e-12) ** 2
-        k = float(np.average(ratio, weights=w))           # light per linear q at CUR 1
-        krel = float(1 / np.sqrt(w.sum())) / k
-        if len(rr) > 1:
-            krel = max(krel, float(np.std(ratio / k, ddof=1) / np.sqrt(len(rr))))
-    for i, st in enumerate(steps):
-        if st["tag"] != "exp-row":
-            continue
-        if not rr:
-            rows.append(dict(p=st["p"], step=i, **estimate(np.nan, np.nan, False)))
-            continue
-        qe = s[i] / k
-        crel = curve_diff_sigma(curve, stats["signal"][i], float(np.median(stats["signal"][rr])))
-        sq = abs(qe) * np.sqrt((sg[i] / s[i]) ** 2 + krel ** 2 + crel ** 2) if s[i] > 0 else np.nan
-        rows.append(dict(p=st["p"], step=i, q_equivalent=estimate(qe, sq, ok[i]),
-                         fraction=estimate(qe / 255, sq / 255, ok[i]),
-                         **estimate(qe / 255, sq / 255, ok[i])))
-    out["lone_rows"] = dict(reference="linear PWM at 5 mA, CUR green 1 (block lone-rows)", rows=rows)
+
+def aux_results(seq, stats, lin, curves, chans, rinfos):
+    steps = seq["steps"]
+    s, sg, ok = lin["s"], lin["sigma"], lin["valid_abs"]
+    out = {}
+    blocks = []
+    for st in steps:
+        if st["tag"] == "exp" and st["block"] not in blocks:
+            blocks.append(st["block"])
+    out["exp_series"] = [exp_series(seq, stats, lin, curves, chans, rinfos, b) for b in blocks]
 
     # current range ratios: candidate PWM q* matching the full-PWM reference of the lower range
     ranges = {}
@@ -269,35 +279,88 @@ def main_results(seq, stats, lin):
 
 # ---------------- one recording ----------------
 
-def analyze_recording(rec, seq, channel="g", quadratic=True):
-    model, timing = find_timing(rec, seq, channel, quadratic=quadratic)
+COMBINED_KEYS = ("mean", "sem", "std", "n", "sat", "dark", "signal", "saturated")
+LIN_KEYS = ("s", "sigma", "sigma_curve", "valid", "valid_abs", "below_ruler", "above_ruler")
+
+
+def _by_channel(per, chans, default, keys):
+    """one per-step table taking every step's row from the camera channel that measures it"""
+    out = {}
+    for k in keys:
+        out[k] = np.array([per[c or default][k][i] for i, c in enumerate(chans)])
+    return out
+
+
+def analyze_recording(rec, seq, channel=None, quadratic=True):
+    """channel: camera channel for main LED steps (default: the app's channel if r/g/b, else g).
+    Aux steps use the channel of their LED's color."""
+    if rec.sequence and rec.sequence != seq["name"]:
+        raise ValueError(f"{rec.name}: recorded for sequence {rec.sequence!r}, not {seq['name']!r}")
+    if channel is None:
+        channel = rec.app_channel if rec.app_channel in ("r", "g", "b") else "g"
+    model, timing = find_timing(rec, seq, quadratic=quadratic)
     warnings = list(rec.warnings)
+    notes = list(rec.notes)
     if "warning" in timing:
         warnings.append(timing["warning"])
-    warnings += rec.check_settings(model.t(0), model.t(seq["total_ticks"]))
+    preview_end = sum(s["ticks"] for s in seq["steps"] if s["block"] == "preview")
+    w, n = rec.check_settings(model.t(0), model.t(seq["total_ticks"]), model.t(preview_end))
+    warnings += w
+    notes += n
     if model.t(0) < rec.t[0]:
         warnings.append("the recording starts after the sequence start (preview cut)")
     if model.t(seq["total_ticks"]) > rec.t[-1]:
         warnings.append("the recording ends before the sequence end")
-    stats = segment(rec, seq, model, channel)
-    curve, rinfo = build_response(seq, stats)
-    lin = linearize(curve, stats)
-    if not rinfo["units_absolute"]:
-        warnings.append(f"primary ruler group {rinfo['primary']} unusable; units are relative to "
-                        f"{rinfo['primary_used']}")
-    notes = list(rec.notes)
-    if rinfo["skipped"]:
-        notes.append(f"ruler groups without overlap with the ruler range, not used for the camera "
-                     f"response: {rinfo['skipped']}")
-    n_sat = int(np.sum(stats["saturated"] & np.array([st["kind"] != DARK and not st["block"].startswith(("sync", "preview"))
-                                                       for st in seq["steps"]])))
-    results = aux_results(seq, stats, lin, curve) if seq["name"] == "aux" else main_results(seq, stats, lin)
-    return dict(label=rec.label, name=rec.name, channel=channel, timing=timing, warnings=warnings,
-                notes=notes,
-                dark=dict(mean=float(np.nanmean(stats["dark"])), sem=float(stats["dark_sem"]),
-                          noise_per_frame=float(stats["noise"])),
-                n_saturated_steps=n_sat, response=rinfo, results=results,
-                _curve=curve, _stats=stats, _lin=lin, _rec_t=rec.t, _rec_v=rec.channel(channel))
+
+    chans = [step_channel(s, channel) for s in seq["steps"]]
+    used = [c for c in "rgb" if c in chans] + [c for c in dict.fromkeys(chans) if c and c not in "rgb"]
+    default = "g" if "g" in used else used[0]
+    per, curves, rinfos, lins = {}, {}, {}, {}
+    for c in used:
+        per[c] = segment(rec, seq, model, c)
+        mask = np.array([x == c for x in chans])
+        try:
+            curves[c], rinfos[c] = build_response(seq, per[c], step_mask=mask)
+            lins[c] = linearize(curves[c], per[c])
+        except ValueError as e:
+            warnings.append(f"camera channel {c}: no camera response ({e}); its {int(mask.sum())} steps "
+                            "are not used")
+            nan = np.full(len(chans), np.nan)
+            lins[c] = dict(s=nan, sigma=nan, sigma_curve=nan, valid=np.zeros(len(chans), bool),
+                           valid_abs=np.zeros(len(chans), bool), below_ruler=np.zeros(len(chans), bool),
+                           above_ruler=np.zeros(len(chans), bool))
+            continue
+        ri = rinfos[c]
+        if not ri["units_absolute"]:
+            warnings.append(f"channel {c}: primary ruler group {ri['primary']} unusable; units are relative "
+                            f"to {ri['primary_used']}")
+        if ri["skipped"]:
+            notes.append(f"channel {c}: ruler groups without overlap with the ruler range, not used for the "
+                         f"camera response: {ri['skipped']}")
+    stats = _by_channel(per, chans, default, COMBINED_KEYS)
+    stats["dark_sem"] = np.array([per[c or default]["dark_sem"] for c in chans])
+    for k in ("t_lo", "t_hi", "t_mid"):
+        stats[k] = per[default][k]
+    stats["noise"] = per[default]["noise"]
+    lin = _by_channel(lins, chans, default, LIN_KEYS)
+
+    measured = np.array([st["kind"] != DARK and not st["block"].startswith(("sync", "preview"))
+                         for st in seq["steps"]])
+    n_sat = int(np.sum(stats["saturated"] & measured))
+    n_empty = int(np.sum((stats["n"] == 0) & measured))
+    if n_empty:
+        warnings.append(f"{n_empty} measurement steps without usable frames")
+    results = (aux_results(seq, stats, lin, curves, chans, rinfos) if seq["name"] == "aux"
+               else main_results(seq, stats, lin))
+    main_ch = default if seq["name"] == "aux" else channel
+    return dict(label=rec.label, name=rec.name, channel=channel, pass_kind=rec.pass_kind,
+                exposure_factor=rec.exposure_factor, timing=timing, warnings=warnings, notes=notes,
+                step_channels=chans,
+                dark={c: dict(mean=float(np.nanmean(per[c]["dark"])), sem=float(per[c]["dark_sem"]),
+                              noise_per_frame=float(per[c]["noise"])) for c in used},
+                n_saturated_steps=n_sat, response=rinfos.get(main_ch), responses=rinfos, results=results,
+                _curve=curves.get(main_ch), _curves=curves, _stats=stats, _lin=lin, _rec_t=rec.t,
+                _rec=rec, _used=used)
 
 
 def step_table(seq, a):
@@ -305,7 +368,7 @@ def step_table(seq, a):
     rows = []
     keys = ("q", "p", "c", "a", "ref", "level", "flash", "path", "vref", "dac", "imax", "linear", "cur", "pwm")
     for i, s in enumerate(seq["steps"]):
-        r = dict(index=i, block=s["block"], tag=s["tag"], kind=s["kind"],
+        r = dict(index=i, block=s["block"], tag=s["tag"], kind=s["kind"], channel=a["step_channels"][i],
                  **{k: s[k] for k in keys if k in s},
                  t_lo_ms=_val(st["t_lo"][i]), t_hi_ms=_val(st["t_hi"][i]), n=int(st["n"][i]),
                  y=_val(st["mean"][i]), sem=_val(st["sem"][i]), sat=_val(st["sat"][i]),

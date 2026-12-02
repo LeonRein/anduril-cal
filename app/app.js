@@ -1,9 +1,9 @@
 'use strict';
 
-// anduril-cal recorder v4: guided passes with automatic camera setup and our own
+// anduril-cal recorder v5: guided passes with automatic camera setup and our own
 // exposure control; mean brightness of a region per frame.
 
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -51,11 +51,13 @@ const BUILTIN_SEQUENCES = {
   main: { total_ticks: 15694, tick_hz_nominal: 64, preview_ticks: 640 },
 };
 const SEQ_INFO = {
-  aux: { title: 'Aux', button: '1C', channel: 'g', pwm: true },
-  main: { title: 'Main', button: '2C', channel: 'max', pwm: false },
+  aux: { title: 'Aux', long: 'Aux LEDs', button: '1C', channel: 'g', pwm: true },
+  main: { title: 'Main', long: 'Main LED', button: '2C', channel: 'max', pwm: false },
 };
-const PASS_TITLE = { short: 'pass 1 (short)', long: 'pass 2 (long)' };
-const LONG_FACTOR = 8;
+// both passes play the same sequence; only the camera exposure differs
+const KINDS = ['1x', '8x'];
+const PASS_TITLE = { '1x': '1× exposure', '8x': '8× exposure' };
+const FACTOR_8X = 8;
 const STOP_DRIFT = 1.07;     // MCU clock may be up to 5 % slow
 const STOP_EXTRA_MS = 5000;
 
@@ -94,10 +96,12 @@ let caps = {};
 let wakeLock = null;
 let recording = null;    // { samples, events, ... } while recording (pass or manual)
 let pass = null;         // running pass
+let job = null;          // running button: a pair of passes or a single pass
 const live = [];         // recent samples for graph and readout
 const LIVE_SECONDS = 20;
 const results = [];      // finished recordings
-const shortExposure = {};  // seq -> converged exposure of pass 1 in this session
+const pass1Exposure = {};  // seq -> converged 1× exposure in this session
+const lockedFocusWb = {};  // seq -> focus / white balance lock of its last pass
 const doneKeys = new Set();
 let frameWaiters = [];
 let lastFrameWall = 0;
@@ -181,7 +185,7 @@ async function startCamera() {
   showCaps();
   for (const id of ['camSettings', 'roiSettings', 'recSettings']) $(id).disabled = false;
   $('btnStart').textContent = 'Restart camera';
-  if (!pass) setStatus('Camera on. Point it at the white card, then tap a pass.');
+  if (!job) setStatus('Camera on. Point it at the white card, then tap Aux LEDs or Main LED.');
   requestWakeLock();
   startFrameLoop();
 }
@@ -194,7 +198,7 @@ function stopCamera() {
 
 function onTrackEnded() {
   if (pass) pass.error = new PassError('The camera stopped unexpectedly (another app took it, or the page was in the background).');
-  else setStatus('The camera stopped. Tap a pass to start it again.', 'warn');
+  else setStatus('The camera stopped. Tap a button to start it again.', 'warn');
   stream = null;
   track = null;
 }
@@ -813,9 +817,9 @@ function check(p) {
   if (p.cancelled) throw new Cancelled();
 }
 
-function startPass(seq, kind) {
-  if (pass || recording) return;  // one at a time
-  runPass(seq, kind);
+function startJob(seq, kinds) {
+  if (job || pass || recording) return;  // one at a time
+  runJob(seq, kinds);
 }
 
 function autoModeSet() {
@@ -826,17 +830,56 @@ function autoModeSet() {
   return c;
 }
 
-async function runPass(seq, kind) {
+// "Pass 1 of 2 (1× exposure)" in a pair, "Single pass (8× exposure)" otherwise
+function passLabel(kind, n, of) {
+  return of > 1 ? `Pass ${n} of ${of} (${PASS_TITLE[kind]})` : `Single pass (${PASS_TITLE[kind]})`;
+}
+
+// one button: both passes of a sequence (or a single pass from Advanced)
+async function runJob(seq, kinds) {
+  const j = job = { seq, kinds, cancelled: false };
+  const info = SEQ_INFO[seq];
+  try {
+    for (let i = 0; i < kinds.length; i++) {
+      if (j.cancelled) break;
+      const res = await runPass(seq, kinds[i], { n: i + 1, of: kinds.length, keepLocks: i > 0 });
+      if (!res.ok) {
+        if (i < kinds.length - 1 && res.reason !== 'cancelled') {
+          const why = res.reason === 'stopped' ? `pass ${i + 1} was stopped early` :
+            res.reason === 'exposure' ? `the exposure of pass ${i + 1} could not be set` : `pass ${i + 1} failed`;
+          $('status').textContent += ` Pass ${i + 2} of ${kinds.length} was not started because ${why}.`;
+        }
+        break;
+      }
+    }
+    if (!j.cancelled && kinds.length > 1 && kinds.every((k) => doneKeys.has(seq + '-' + k))) {
+      const next = nextSeq();
+      setStatus(`${info.long}: both passes saved. Share or download them below.` +
+        (next ? ` Next: ${SEQ_INFO[next].long}.` : ' All done.'), 'ok');
+    }
+  } finally {
+    if (job === j) job = null;
+    $('passLine').textContent = '';
+    updatePassUI();
+    // back to automatic camera modes for aiming
+    if (track) applySettings(autoModeSet()).catch(() => {});
+  }
+}
+
+// returns { ok, reason }; ok only if it ran to the end with a converged exposure
+async function runPass(seq, kind, opts) {
   const info = SEQ_INFO[seq];
   const p = pass = {
-    seq, kind, phase: 'starting', cancelled: false, stopRequested: false, error: null,
-    notes: [], aeLog: [], channel: info.channel,
+    seq, kind, n: opts.n, of: opts.of, phase: 'starting', cancelled: !!(job && job.cancelled),
+    stopRequested: false, error: null, notes: [], aeLog: [], channel: info.channel,
   };
+  const lbl = passLabel(kind, opts.n, opts.of);
+  $('passLine').textContent = `${info.long} · ${lbl}`;
   updatePassUI();
-  const title = `${info.title} – ${PASS_TITLE[kind]}`;
+  let result = { ok: false, reason: 'error' };
   try {
     requestWakeLock();
-    setStatus(`${title}: starting the camera…`);
+    setStatus(`${lbl}: starting the camera…`);
     setDetail('');
     p.seqInfo = await loadSequence(seq);
     if (!stream) await startCamera();
@@ -855,24 +898,30 @@ async function runPass(seq, kind) {
       events: [],
     };
 
-    // 1. let the automatic modes settle while the light is dark
     p.phase = 'settling';
     updatePassUI();
-    setStatus(`${title}: setting up. Keep the light OFF and the phone still…`);
-    await applySettings(autoModeSet());
-    await settleAuto(p);
+    if (opts.keepLocks && lockedFocusWb[seq]) {
+      // second pass of a pair: focus and white balance stay as locked for pass 1
+      setStatus(`${lbl}: getting ready. Keep the light OFF…`);
+      p.lockNotes = lockedFocusWb[seq];
+      p.notes.push('focus and white balance kept from pass 1');
+    } else {
+      // 1. let the automatic modes settle while the light is dark
+      setStatus(`${lbl}: setting up. Keep the light OFF and the phone still…`);
+      await applySettings(autoModeSet());
+      await settleAuto(p);
+      // 2. lock focus and white balance at what the camera chose
+      p.lockNotes = lockedFocusWb[seq] = await lockFocusWb(p);
+      check(p);
+    }
 
-    // 2. lock focus and white balance at what the camera chose
-    p.lockNotes = await lockFocusWb(p);
-    check(p);
-
-    // 3. fixed exposure while waiting: the pass 1 exposure, or what auto exposure chose
+    // 3. fixed exposure while waiting: the 1× exposure, or what auto exposure chose
     const s = track.getSettings();
-    const prev = shortExposure[seq];
+    const prev = pass1Exposure[seq];
     let X0;
-    if (kind === 'long' && prev) {
+    if (kind === '8x' && prev) {
       X0 = prev.X;
-      p.notes.push('started from the pass 1 exposure');
+      p.notes.push('started from the 1× pass exposure');
     } else if (isoControllable()) {
       const iso = s.iso || Math.min(caps.iso.max, Math.max(caps.iso.min, 400));
       X0 = (s.exposureTime || framePeriodUnits()) * iso;
@@ -902,7 +951,9 @@ async function runPass(seq, kind) {
     updatePassUI();
     const thr = base.mean + Math.max(20, 6 * base.sd, 0.2 * (255 - base.mean));
     p.baseline = { mean: base.mean, sd: base.sd, sat: base.sat, threshold: thr };
-    setStatus(`Ready. Point the camera at the white card, then press ${info.button} on the light.`, 'ready');
+    setStatus(opts.n > 1
+      ? `${lbl}: press ${info.button} on the light again.`
+      : `${lbl}: point the camera at the white card, then press ${info.button} on the light.`, 'ready');
     const waitStart = performance.now();
     let warned = false;
     let aboveSince = null;
@@ -911,7 +962,7 @@ async function runPass(seq, kind) {
       check(p);
       if (!warned && performance.now() - waitStart > 60000) {
         warned = true;
-        setStatus(`No light seen for 60 s. Press ${info.button} on the light (${info.title.toLowerCase()} sequence) ` +
+        setStatus(`${lbl}: no light seen for 60 s. Press ${info.button} on the light ` +
           'and make sure the lit card is inside the box.', 'warn');
       }
       if (!fr.length) continue;
@@ -924,6 +975,7 @@ async function runPass(seq, kind) {
       }
     }
     p.previewStartT = aboveSince;
+    updatePassUI();
     const detectWall = performance.now();
     const seqMs = p.seqInfo.total_ticks / p.seqInfo.tick_hz_nominal * 1000;
     const previewMs = p.seqInfo.preview_ticks / p.seqInfo.tick_hz_nominal * 1000;
@@ -937,7 +989,7 @@ async function runPass(seq, kind) {
     // 5. own auto exposure during the preview, then fixed
     p.phase = 'exposing';
     updatePassUI();
-    setStatus('Light detected. Adjusting exposure — keep everything still.', 'rec');
+    setStatus(`${lbl}: light detected. Adjusting exposure — keep everything still.`, 'rec');
     const aeDeadline = Math.min(detectWall + AE_TIME_MS, previewWall + previewMs * 0.95 - 1500);
     const ae = await autoExpose(p, aeDeadline);
     p.aeResult = ae;
@@ -946,28 +998,28 @@ async function runPass(seq, kind) {
     let warn = '';
     if (!ae.ok) {
       warn = 'Still saturated at the shortest exposure' + (L.isoCtl ? ' and lowest ISO' : '') +
-        '. Move the light further from the card (or the phone further away), then run this pass again.';
+        '. Move the light further from the card (or the phone further away), then run it again.';
       p.notes.push('saturation could not be fixed');
     } else if (ae.note && /too dim/.test(ae.note)) {
-      warn = 'The light is very dim even at the longest exposure. Move it closer to the card and run this pass again.';
+      warn = 'The light is very dim even at the longest exposure. Move it closer to the card and run it again.';
     }
     if (info.pwm && ae.exp.exposureTime <= L.tMin && (!L.isoCtl || ae.exp.iso <= L.isoMin) &&
         (ae.m.mean > AE_TARGET + AE_TOL || ae.m.sat > SAT_LIMIT)) {
       p.notes.push('needed less than 4 ms; using 4 ms at the lowest ISO');
     }
     p.convergedExp = ae.exp;
-    if (kind === 'short' && ae.ok) shortExposure[seq] = ae.exp;
+    if (kind === '1x' && ae.ok) pass1Exposure[seq] = ae.exp;
 
-    // 6. long pass: 8 × the converged exposure (exposureTime first, then ISO)
+    // 6. 8× pass: 8 × the converged exposure (exposureTime first, then ISO)
     p.exposureFactor = 1;
-    if (kind === 'long') {
-      const exp = await applyExposure(p, planExposure(ae.exp.X * LONG_FACTOR, info.pwm, 'nearest'));
+    if (kind === '8x') {
+      const exp = await applyExposure(p, planExposure(ae.exp.X * FACTOR_8X, info.pwm, 'nearest'));
       p.exposureFactor = exp.X / ae.exp.X;
       const m = await measureStable(p);
-      logAe(p, 'long', exp, m);
-      if (p.exposureFactor < LONG_FACTOR * 0.95) {
-        p.notes.push(`long exposure factor only ×${p.exposureFactor.toFixed(2)} (camera limits)`);
-        if (!warn) warn = `Only ×${p.exposureFactor.toFixed(1)} longer exposure was possible (camera limits).`;
+      logAe(p, '8x', exp, m);
+      if (p.exposureFactor < FACTOR_8X * 0.95) {
+        p.notes.push(`exposure factor only ×${p.exposureFactor.toFixed(2)} instead of ×8 (camera limits)`);
+        if (!warn) warn = `Only ×${p.exposureFactor.toFixed(1)} exposure was possible instead of ×8 (camera limits).`;
       }
     } else {
       logAe(p, 'final', ae.exp, ae.m);
@@ -983,30 +1035,38 @@ async function runPass(seq, kind) {
       const left = Math.max(0, (p.stopWall - performance.now()) / 1000);
       const since = performance.now() - previewWall;
       const what = since < previewMs + 1000 ? 'preview' : 'measuring';
-      setStatus(`Recording ${info.title.toLowerCase()} ${PASS_TITLE[kind]} (${what}). ` +
-        `Keep the phone and light still. ${fmtTime(left)} left.`, 'rec');
+      setStatus(`${lbl}: recording (${what}). Keep the phone and light still. ${fmtTime(left)} left.`, 'rec');
       $('progress').value = Math.min(1, since / (p.stopWall - previewWall));
       if (performance.now() - lastFrameWall > 3000) setDetail('No camera frames! Keep this page in front and the screen on.');
       else setDetail(warn);
       await sleep(250);
     }
-    finishPass(p, p.stopRequested ? 'stopped by user' : 'complete', warn);
+    const stopped = p.stopRequested;
+    finishPass(p, stopped ? 'stopped by user' : 'complete', warn);
+    if (!ae.ok) {
+      setStatus(`${lbl} was saved, but the exposure could not be set: ${warn}`, 'error');
+      result = { ok: false, reason: 'exposure' };
+    } else {
+      result = { ok: !stopped, reason: stopped ? 'stopped' : 'complete' };
+    }
   } catch (e) {
     if (e instanceof Cancelled) {
       recording = null;
-      setStatus('Cancelled. Tap a pass to start again.');
+      setStatus('Cancelled. Tap a button to start again.');
       setDetail('');
+      result = { ok: false, reason: 'cancelled' };
     } else {
       console.error(e);
       const msg = e instanceof PassError ? e.message : 'Unexpected error: ' + (e && e.message ? e.message : e);
       if (p.previewStartT !== undefined && p.rec && p.rec.samples.length) {
         finishPass(p, 'error: ' + msg, msg);
-        setStatus(msg + ' The partial recording was kept below.', 'error');
+        setStatus(`${lbl}: ${msg} The partial recording was kept below.`, 'error');
       } else {
         recording = null;
         setStatus(msg, 'error');
         setDetail('');
       }
+      result = { ok: false, reason: 'error' };
     }
   } finally {
     if (pass === p) pass = null;
@@ -1014,9 +1074,8 @@ async function runPass(seq, kind) {
     $('progress').value = 0;
     $('expLine').textContent = '';
     updatePassUI();
-    // back to automatic camera modes for aiming
-    if (track) applySettings(autoModeSet()).catch(() => {});
   }
+  return result;
 }
 
 function fmtTime(s) {
@@ -1090,6 +1149,7 @@ function finishPass(p, reason, warn) {
   r.meta = {
     sequence: p.seq,
     pass: p.kind,
+    passOf: p.of > 1 ? `${p.n}/${p.of}` : null,
     channel: p.channel,
     exposureFactor: p.exposureFactor || 1,
     previewStartT: p.previewStartT === undefined ? null : Math.round(p.previewStartT * 1000) / 1000,
@@ -1103,53 +1163,61 @@ function finishPass(p, reason, warn) {
     stopReason: reason,
     notes: p.notes,
   };
-  addResult(r, `${SEQ_INFO[p.seq].title} – ${PASS_TITLE[p.kind]}`, warn);
+  addResult(r, `${SEQ_INFO[p.seq].long} – ${PASS_TITLE[p.kind]}`, warn);
   if (reason === 'complete' || reason === 'stopped by user') {
     if (p.aeResult && p.aeResult.ok) doneKeys.add(p.seq + '-' + p.kind);
-    const next = nextPass();
-    setStatus(`Saved: ${SEQ_INFO[p.seq].title} ${PASS_TITLE[p.kind]}. Share or download it below.` +
-      (next ? ` Next: ${SEQ_INFO[next[0]].title} – ${PASS_TITLE[next[1]]}.` : ' All four passes done.'), 'ok');
+    setStatus(`${passLabel(p.kind, p.n, p.of)} saved. Share or download it below.`, 'ok');
     setDetail(warn || '');
   }
 }
 
-function nextPass() {
-  for (const seq of ['aux', 'main']) for (const kind of ['short', 'long']) {
-    if (!doneKeys.has(seq + '-' + kind)) return [seq, kind];
+// first sequence that does not have both passes yet
+function nextSeq() {
+  for (const seq of ['aux', 'main']) {
+    if (!KINDS.every((k) => doneKeys.has(seq + '-' + k))) return seq;
   }
   return null;
 }
 
 function onStop() {
-  if (!pass) return;
-  if (pass.previewStartT !== undefined) {
-    pass.stopRequested = true;   // keep what was recorded
+  if (!job) return;
+  if (pass && pass.previewStartT !== undefined) {
+    pass.stopRequested = true;   // keep what was recorded; the pair ends after this pass
+    job.stopAfter = true;
   } else {
-    pass.cancelled = true;       // nothing useful yet: discard
+    job.cancelled = true;        // nothing useful yet: discard, and no further pass
+    if (pass) pass.cancelled = true;
     for (const w of frameWaiters) { clearTimeout(w.timer); w.resolve(w.got); }
     frameWaiters = [];
   }
 }
 
 function updatePassUI() {
-  const busy = !!pass || !!recording;
+  const busy = !!job || !!pass || !!recording;
+  for (const b of document.querySelectorAll('.seqBtn')) {
+    b.disabled = busy;
+    b.classList.toggle('running', !!job && job.seq === b.dataset.seq);
+    b.classList.toggle('done', KINDS.every((k) => doneKeys.has(b.dataset.seq + '-' + k)));
+  }
   for (const b of document.querySelectorAll('.pass')) {
     b.disabled = busy;
     b.classList.toggle('running', !!pass && pass.seq === b.dataset.seq && pass.kind === b.dataset.kind);
     b.classList.toggle('done', doneKeys.has(b.dataset.seq + '-' + b.dataset.kind));
   }
-  $('btnStop').hidden = !pass;
+  $('btnStop').hidden = !job;
   $('btnStop').textContent = pass && pass.previewStartT !== undefined ? 'Stop and save' : 'Cancel';
+  $('passLine').hidden = !job;
   $('progress').hidden = !pass || pass.phase !== 'recording';
   // manual controls stay away from a running pass
-  $('camRow').disabled = !!pass;
-  for (const id of ['camSettings', 'roiSettings', 'recSettings']) $(id).disabled = !!pass || !stream;
+  $('camRow').disabled = !!job;
+  for (const id of ['camSettings', 'roiSettings']) $(id).disabled = !!job || !stream;
+  $('recSettings').disabled = !!job || !stream;
 }
 
 // ---------- manual recording (Advanced) ----------
 
 function toggleRecording() {
-  if (pass) return;
+  if (job) return;
   if (!recording) {
     recording = {
       label: $('label').value.trim(),
@@ -1199,6 +1267,7 @@ function buildExport(r) {
     userAgent: navigator.userAgent,
     sequence: nul(m.sequence),
     pass: nul(m.pass),
+    passOf: nul(m.passOf),
     channel: nul(m.channel),
     exposureFactor: m.exposureFactor || 1,
     previewStartT: nul(m.previewStartT),
@@ -1325,13 +1394,16 @@ window.addEventListener('beforeunload', (e) => {
 
 // ---------- wiring ----------
 
+for (const b of document.querySelectorAll('.seqBtn')) {
+  b.addEventListener('click', () => startJob(b.dataset.seq, KINDS));
+}
 for (const b of document.querySelectorAll('.pass')) {
-  b.addEventListener('click', () => startPass(b.dataset.seq, b.dataset.kind));
+  b.addEventListener('click', () => startJob(b.dataset.seq, [b.dataset.kind]));
 }
 $('btnStop').addEventListener('click', onStop);
 $('btnShareAll').addEventListener('click', () => shareItems(results).catch(fail));
 $('btnStart').addEventListener('click', () => startCamera().catch(fail));
-$('camSelect').addEventListener('change', () => { if (stream && !pass) startCamera().catch(fail); });
+$('camSelect').addEventListener('change', () => { if (stream && !job) startCamera().catch(fail); });
 $('btnApply').addEventListener('click', () => applySettings(readSettingRows()).catch(fail));
 $('btnLock').addEventListener('click', () => lockCurrent().catch(fail));
 $('preset').addEventListener('change', () => onPreset().catch(fail));
@@ -1344,7 +1416,7 @@ renderResults();
 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
   setStatus('No camera access: open this page over HTTPS in a recent Chrome.', 'error');
   $('btnStart').disabled = true;
-  for (const b of document.querySelectorAll('.pass')) b.disabled = true;
+  for (const b of document.querySelectorAll('.seqBtn, .pass')) b.disabled = true;
 } else {
-  setStatus('Point the camera at the white card, then tap a pass below. The app sets up the camera by itself.');
+  setStatus('Point the camera at the white card, then tap Aux LEDs or Main LED. The app sets up the camera by itself and records both passes.');
 }

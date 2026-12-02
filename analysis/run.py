@@ -11,6 +11,7 @@ Analyze anduril-cal recordings of one measurement sequence.
 Each recording is analyzed on its own (sync and timing, step means, camera response from the ruler
 steps, results); with several recordings of the same sequence (e.g. short and long exposure) the
 results are merged. Writes results/<name>.json, results/<name>.md and PNG plots.
+Recordings may be .json or .json.txt (the app shares them as text when .json is refused).
 """
 
 import argparse
@@ -27,12 +28,14 @@ from anducal.report import write_all  # noqa: E402
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recordings", nargs="+", help="recording JSON files from the app")
+    ap.add_argument("recordings", nargs="+",
+                    help="recording files from the app (.json or .json.txt; read by content)")
     ap.add_argument("--sequence", required=True, help="sequence timeline (sequences/aux.json or main.json)")
     ap.add_argument("--out", default="results", help="output folder (default: results)")
     ap.add_argument("--name", help="output base name (default: the sequence name)")
-    ap.add_argument("--channel", choices=["g", "r", "b", "luma"], default="g",
-                    help="camera channel (default: g; the aux sequence uses the green LED)")
+    ap.add_argument("--channel", choices=["g", "r", "b", "luma", "max"], default=None,
+                    help="camera channel for the main LED (default: the recording's channel if r/g/b, "
+                         "else g); aux steps always use the channel of their LED's color")
     ap.add_argument("--no-drift", action="store_true", help="assume a constant tick rate (no linear drift)")
     a = ap.parse_args(argv)
 
