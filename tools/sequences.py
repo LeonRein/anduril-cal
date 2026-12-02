@@ -123,6 +123,20 @@ def build_aux():
     s.block = "preview"   # aim and check exposure: the brightest aux step
     s.hold(10 * 64, green, s, True, 30, 4, 255, "preview")
     sync(s, bright, 3, "sync-start")
+    probe_steps(s, [
+        (bright, "green 8 mA (preview level)", "g"),
+        (lambda tag, ticks, **kw: s.aux(True, 30, (15, 0, 0), (255, 0, 0), tag, ticks=ticks, **kw),
+         "red 30 mA (exp-low-red ruler top)", "r"),
+        (lambda tag, ticks, **kw: s.aux(True, 10, (0, 0, 15), (0, 0, 255), tag, ticks=ticks, **kw),
+         "blue 10 mA (exp-check-blue ruler top)", "b"),
+    ], [
+        (lambda tag, ticks, **kw: s.aux(True, 10, (1, 0, 0), (1, 0, 0), tag, ticks=ticks, **kw),
+         "red dim ruler q=1 (10 mA, CUR 1)", "r"),
+        (lambda tag, ticks, **kw: green(s, True, 5, 15, 1, tag, ticks=ticks, **kw),
+         "green ruler q=1 (5 mA, CUR 15)", "g"),
+        (lambda tag, ticks, **kw: s.aux(True, 10, (0, 0, 15), (0, 0, 1), tag, ticks=ticks, **kw),
+         "blue ruler q=1 (10 mA, CUR 15)", "b"),
+    ])
 
     s.block = "ruler-pwm"   # linear PWM is the ruler for the camera curve
     for q in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
@@ -231,6 +245,10 @@ def build_main(anduril):
     s.block = "preview"   # the brightest main step: ramp level 51
     s.hold(10 * 64, s.main, 3, V10, 20, "preview")
     sync(s, bright, 3, "sync-start")
+    ramp = read_ramp(anduril)
+    lvl = lambda lv: (lambda tag, ticks, **kw: s.main(*ramp[lv], tag, ticks=ticks, level=lv, **kw))
+    probe_steps(s, [(lvl(53), "ramp level 53 (brightest)", "max")],
+                [(lvl(6), "ramp level 6 (dimmest in this run)", "max")])
 
     # path 2 -> 3: fixed reference on path 3 (low DAC values, like ramp level 51),
     # candidates on path 2 at 2.5 V around the expected match (gain ratio 105..150)
@@ -244,6 +262,30 @@ def build_main(anduril):
         s.main(3, V10, d, "ref", ref=f"p3-d{d}")
         s.dark(GAP)
 
+    # (path 1 -> 2 and ramp levels 1-5 are in the mainlow sequence: too dim here)
+
+    # Vref check: 2.5 V / 1.024 V on path 2 (expected match at DAC 976.6)
+    s.block = "vref"
+    for a in range(940, 1024, 2):
+        s.main(2, V25, 400, "ref", ref="p2-v25-400")
+        s.main(2, V10, a, "cand", a=a)
+    s.main(2, V25, 400, "ref", ref="p2-v25-400")
+    s.dark(GAP)
+
+    # the fork's ramp from level 6 (path 2) up to the limit
+    s.block = "ramp"
+    for level, (path, vref, dac) in read_ramp(anduril).items():
+        if path == 3 and dac > MAX_PATH3_DAC or path == 3 and vref != V10:
+            break
+        if level >= 6:
+            s.main(path, vref, dac, "level", level=level)
+    s.dark(GAP)
+
+    sync(s, bright, 2, "sync-end")
+    return s
+
+
+def path12_blocks(s):
     # path 1 -> 2: fixed reference on path 2, candidates on path 1 at 2.5 V (ratio 180..330)
     for d in [4, 5, 6, 7]:
         s.block = f"path12-d{d}"
@@ -255,25 +297,57 @@ def build_main(anduril):
         s.main(2, V10, d, "ref", ref=f"p2-d{d}")
         s.dark(GAP)
 
-    # Vref check: 2.5 V / 1.024 V on path 2 (expected match at DAC 976.6)
-    s.block = "vref"
-    for a in range(940, 1024, 2):
-        s.main(2, V25, 400, "ref", ref="p2-v25-400")
-        s.main(2, V10, a, "cand", a=a)
-    s.main(2, V25, 400, "ref", ref="p2-v25-400")
-    s.dark(GAP)
 
-    # the fork's ramp, up to the limit
+LOW_TOP_LEVEL = 12    # brightest step of the mainlow sequence (preview, sync)
+
+
+def build_mainlow(anduril):
+    # the dim end of the main LED, filmed through a paper diffuser on the light head:
+    # power path 1 -> 2 and ramp levels 1-12; preview at level 12 so the app exposes
+    # for this range
+    s = Seq("mainlow")
+    ramp = read_ramp(anduril)
+    top = ramp[LOW_TOP_LEVEL]
+    bright = lambda tag, ticks, **kw: s.main(*top, tag, ticks=ticks, **kw)
+
+    s.block = "preview"
+    s.hold(10 * 64, s.main, *top, "preview")
+    sync(s, bright, 3, "sync-start")
+    probe_steps(s, [(bright, f"ramp level {LOW_TOP_LEVEL} (brightest)", "max")], [
+        (lambda tag, ticks, **kw: s.main(*ramp[1], tag, ticks=ticks, level=1, **kw), "ramp level 1 (dimmest)", "max"),
+        (lambda tag, ticks, **kw: s.main(2, V10, 4, tag, ticks=ticks, **kw), "path 2 DAC 4 (path12 reference)", "max"),
+    ])
+    path12_blocks(s)
     s.block = "ramp"
-    for level, (path, vref, dac) in read_ramp(anduril).items():
-        if path == 3 and dac > MAX_PATH3_DAC or path == 3 and vref != V10:
-            break
-        # levels 1-5 are barely above dark on the camera: 4x the time
-        s.main(path, vref, dac, "level", level=level, ticks=4 * STEP if level <= 5 else STEP)
+    for level in range(1, LOW_TOP_LEVEL + 1):
+        # levels 1-5 are barely above dark: 4x the time
+        s.main(*ramp[level], "level", level=level, ticks=4 * STEP if level <= 5 else STEP)
     s.dark(GAP)
-
     sync(s, bright, 2, "sync-end")
     return s
+
+
+# ---- probe: the start of every run, right after the start sync ----
+# the run's brightest steps ("probe-bright": must not saturate at 1x exposure) and
+# its dimmest steps that must be measured ("probe-dim": at least need_counts_8x
+# camera counts above dark at 8x exposure; the app switches to 8x for them and
+# back), each ~4 s with 2 s dark in between. The app checks the setup here and
+# tells the user to stop the run if it is not good enough.
+
+PROBE_STEP = 250
+PROBE_GAP = 128
+NEED_8X = 4.0     # counts above dark the dimmest steps need in the 8x pass
+
+
+def probe_steps(s, bright, dim):
+    for fn, label, chan in bright:
+        s.block = "probe"
+        fn("probe-bright", PROBE_STEP, probe_label=label, camera_channel=chan)
+        s.dark(PROBE_GAP)
+    for fn, label, chan in dim:
+        s.block = "probe"
+        fn("probe-dim", PROBE_STEP, probe_label=label, camera_channel=chan, need_counts_8x=NEED_8X)
+        s.dark(PROBE_GAP)
 
 
 # ---- output ----
@@ -310,7 +384,8 @@ def main():
     ap.add_argument("--timelines", help="write <name>.json timelines into this folder")
     args = ap.parse_args()
 
-    seqs = [build_aux(), build_main(args.anduril)]
+    # order = firmware sequence index (CAL_SEQ_*) = clicks - 1
+    seqs = [build_aux(), build_main(args.anduril), build_mainlow(args.anduril)]
     for s in seqs:
         n = total_ticks(s) + START_WAIT
         if n > MAX_TICKS * 0.9:

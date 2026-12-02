@@ -1,7 +1,7 @@
 // Lume10 calibration firmware for anduril-cal
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Anduril for the Lume10 as the hardware base, but the only thing it does:
-// from Off, 1C plays the aux sequence and 2C the main LED sequence.
+// from Off, 1C plays the aux sequence, 2C the main LED (bright), 3C the main LED (dim).
 // Every other button action is ignored (no ramp, turbo, strobes, menus).
 #pragma once
 

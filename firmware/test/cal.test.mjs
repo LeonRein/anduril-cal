@@ -10,7 +10,9 @@ const FW = readFileSync(new URL('build/out/anduril-cal.fireflies-lume10.elf', RO
 const SEQ = {
   aux: JSON.parse(readFileSync(new URL('sequences/aux.json', ROOT))),
   main: JSON.parse(readFileSync(new URL('sequences/main.json', ROOT))),
+  mainlow: JSON.parse(readFileSync(new URL('sequences/mainlow.json', ROOT))),
 };
+const CLICKS = { aux: 1, main: 2, mainlow: 3 };
 const TICK_HZ = 64;       // RTC PIT, 32768 Hz / 512
 const DARK = 1, MAIN = 2, AUX = 3;
 const IMAX_CODE = { 15: 0, 30: 1, 5: 2, 10: 3 };
@@ -56,7 +58,7 @@ function watch(b) {
 }
 
 function startRun(b, which) {
-  click(b, which === 'aux' ? 1 : 2);
+  click(b, CLICKS[which]);
   // wait for the click-complete event
   for (let i = 0; i < 40 && b.stateName() !== 'cal_run_state'; i++) b.run(0.025);
   assert.equal(b.stateName(), 'cal_run_state');
@@ -154,7 +156,7 @@ test('every other click count and every hold leaves the light dark', () => {
   b.mcu.on('io', () => { if (!mainIsOff(b)) mainOn++; });
   for (let n = 1; n <= 15; n++) {
     for (const hold of [0, 1.2]) {
-      if (!hold && (n === 1 || n === 2)) continue;  // these start a run
+      if (!hold && n <= 3) continue;  // these start a run
       click(b, n, hold);
       b.run(1.5);
       assert.equal(b.stateName(), 'off_state', `${n}${hold ? 'H' : 'C'}`);
@@ -178,7 +180,7 @@ test('a run can be started again after the first one', () => {
 
 // ---- full sequences ----
 
-for (const which of ['aux', 'main']) {
+for (const which of ['aux', 'main', 'mainlow']) {
   test(`${which} sequence: every step has the right outputs, limits hold, ends in Off`, () => {
     const b = boot();
     const w = watch(b);
@@ -202,7 +204,7 @@ for (const which of ['aux', 'main']) {
 
 const POINTS = [0.03, 0.2, 0.45, 0.7, 0.95];
 
-for (const which of ['aux', 'main']) {
+for (const which of ['aux', 'main', 'mainlow']) {
   for (const f of POINTS) {
     test(`${which}: a button press at ${f * 100}% stops everything and does not turn on`, () => {
       const b = boot();
@@ -318,7 +320,7 @@ test('settings saved by other firmware are ignored (no autolock, aux stays off)'
   assert.equal(b.stateName(), 'off_state');
   assert.ok(auxIsOff(b), 'aux off in Off mode');
   click(b, 4); b.run(1.5);  // would unlock / lock
-  click(b, 3); b.run(1.5);
+  click(b, 5); b.run(1.5);
   assert.equal(b.stateName(), 'off_state');
   assert.equal(w.fetInCal, 0);
   assert.ok(mainIsOff(b));

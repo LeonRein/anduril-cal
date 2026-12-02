@@ -39,19 +39,20 @@ index 97e087b..14a7914 100644
          #ifdef USE_AUXRGB_RAMPED_CHANNELS
          // start the aux channel group at its default brightness
 diff --git a/ui/anduril/off-mode.c b/ui/anduril/off-mode.c
-index ae893c6..a76cd51 100644
+index ae893c6..639cfc0 100644
 --- a/ui/anduril/off-mode.c
 +++ b/ui/anduril/off-mode.c
-@@ -16,6 +16,16 @@ void off_state_set_level(uint8_t level);
+@@ -16,6 +16,17 @@ void off_state_set_level(uint8_t level);
  
  uint8_t off_state(Event event, uint16_t arg) {
  
 +    #ifdef USE_CAL_MODE
-+    // calibration firmware (anduril-cal): 1C = aux sequence,
-+    // 2C = main LED sequence, every other button event is ignored
++    // calibration firmware (anduril-cal): 1C = aux, 2C = main LED (bright),
++    // 3C = main LED (dim); every other button event is ignored
 +    if (event & B_CLICK) {
 +        if (event == EV_1click) set_state(cal_run_state, CAL_SEQ_AUX);
 +        else if (event == EV_2clicks) set_state(cal_run_state, CAL_SEQ_MAIN);
++        else if (event == EV_3clicks) set_state(cal_run_state, CAL_SEQ_MAINLOW);
 +        return EVENT_HANDLED;
 +    }
 +    #endif

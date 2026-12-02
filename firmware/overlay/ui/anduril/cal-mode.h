@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Off: 1C = aux sequence, 2C = main LED sequence (calibration build only)
+// Off: 1C = aux, 2C = main LED (bright), 3C = main LED (dim) (calibration build only)
 // plays one sequence (arg: CAL_SEQ_AUX or CAL_SEQ_MAIN)
 uint8_t cal_run_state(Event event, uint16_t arg);
 // signals why a sequence stopped, then goes to Off (arg: CAL_ERR_*)
@@ -10,6 +10,7 @@ uint8_t cal_error_state(Event event, uint16_t arg);
 
 #define CAL_SEQ_AUX   0
 #define CAL_SEQ_MAIN  1
+#define CAL_SEQ_MAINLOW  2
 
 // why a run stopped (number of red blinks in cal_error_state)
 #define CAL_ERR_BUTTON     1  // stopped by the user: no error blinks

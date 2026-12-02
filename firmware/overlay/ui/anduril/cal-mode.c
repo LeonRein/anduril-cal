@@ -15,7 +15,7 @@
 // - every exit turns everything off and returns to Off mode
 //
 // The calibration build (hw/fireflies/lume10-cal) starts runs from Off:
-// 1C = aux sequence, 2C = main LED sequence (see cal-mode-hooks.patch).
+// 1C = aux, 2C = main LED (bright), 3C = main LED (dim) (cal-mode-hooks.patch).
 // This file is included at the end of anduril.c (after the aw2016 driver).
 #pragma once
 
@@ -218,8 +218,9 @@ uint8_t cal_run_state(Event event, uint16_t arg) {
     if (event == EV_enter_state) {
         go_to_standby = 0;
         cal_stopping = 0;
-        cal_seq = (arg == CAL_SEQ_MAIN) ? (const uint8_t *)cal_seq_main
-                                        : (const uint8_t *)cal_seq_aux;
+        cal_seq = (arg == CAL_SEQ_MAIN)    ? (const uint8_t *)cal_seq_main
+                : (arg == CAL_SEQ_MAINLOW) ? (const uint8_t *)cal_seq_mainlow
+                                           : (const uint8_t *)cal_seq_aux;
         cal_index = 0;
         cal_ticks_total = 0;
         cal_main_on = 0;
