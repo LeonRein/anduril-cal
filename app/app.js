@@ -4,7 +4,7 @@
 // exposure control; mean brightness of a region per frame. Every run starts with a
 // probe section (bright and dim test steps) that the app checks live in pass 1.
 
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -1228,6 +1228,9 @@ async function runPass(seq, kind, opts) {
       const since = performance.now() - previewWall;
       if (p.probeState === 'running') {
         setStatus(`${lbl}: setup check – keep the phone and light still. ${p.probeProgress || ''}`, 'rec');
+      } else if (p.probeState === 'failed') {
+        setStatus(`${lbl}: setup check FAILED (see above). Click the light once to stop it; ` +
+          'the app then stops and saves by itself. Or tap "Stop and save".', 'error');
       } else {
         const what = since < previewMs + 1000 ? 'preview' : since < probeEndMs + 500 ? 'setup part' : 'measuring';
         setStatus(`${lbl}: recording (${what}). Keep the phone and light still. ${fmtTime(left)} left.`, 'rec');
@@ -1235,14 +1238,25 @@ async function runPass(seq, kind, opts) {
       $('progress').value = Math.min(1, since / (p.stopWall - previewWall));
       if (performance.now() - lastFrameWall > 3000) setDetail('No camera frames! Keep this page in front and the screen on.');
       else setDetail([warn, p.probeWarn].filter(Boolean).join(' '));
+      // after a failed check the user switches the light off: stop when it stays dark
+      if (p.probeState === 'failed' && lightOffMs(p) > 5000) {
+        p.lightStopped = true;
+        p.notes.push('stopped: the light went off after the failed setup check');
+        break;
+      }
       await sleep(250);
     }
     if (p.probeTask) await p.probeTask;
-    const stopped = p.stopRequested;
-    finishPass(p, p.stopRequested ? 'stopped by user' : 'complete', warn);
+    const stopped = p.stopRequested || p.lightStopped;
+    const probeFailed = p.probeState === 'failed';
+    finishPass(p, p.lightStopped ? 'light off after failed setup check' : p.stopRequested ? 'stopped by user' : 'complete', warn);
     if (!ae.ok) {
       setStatus(`${lbl} was saved, but the exposure could not be set: ${warn}`, 'error');
       result = { ok: false, reason: 'exposure' };
+    } else if (probeFailed) {
+      setStatus(`${lbl}: the setup check failed (see above). The recording was saved. ` +
+        `Fix the problem, then tap ${info.long} again.`, 'error');
+      result = { ok: false, reason: 'probe' };
     } else {
       result = { ok: !stopped, reason: stopped ? 'stopped' : 'complete' };
     }
@@ -1567,8 +1581,7 @@ function brightFail(p, st, key, mean, sat) {
   }
   let f = mean < 254 && sat < 0.05 ? srgbToLinear(235) / srgbToLinear(mean) : 0.5;
   f = Math.min(0.9, Math.max(0.25, f));
-  return { text: what + ` It is brighter than the preview the exposure was set on. The app will use a ` +
-    `${Math.round((1 - f) * 100)} % shorter exposure on the next try (nothing to change in the setup).`, scale: f };
+  return { text: what + ' Only the brightest steps clip; the analysis does not need them.', scale: null };
 }
 
 function dimFail(p, st, counts, darkLevel, factor) {
@@ -1904,9 +1917,20 @@ async function probeSteps(p) {
   });
 }
 
+// Only problems that make the run worthless stop it: the camera timing,
+// an exposure that is not really fixed, and (dim run only, which exists for
+// the dimmest levels) a dim step the camera cannot see.  Clipped bright steps
+// and dim steps on the other runs are normal and covered by the analysis.
+function isFatalCheck(p, c) {
+  if (c.name === 'frame rate' || c.name === 'steady brightness' || c.name === 'exposure follows') return true;
+  if (p.seq === 'mainlow' && c.name.startsWith('dim:')) return true;
+  return false;
+}
+
 function finishProbe(p) {
   const pr = p.probe;
   pr.exposureLockedT = rnd(p.exposureLockedT, 3);
+  for (const c of pr.checks) c.hard = isFatalCheck(p, c);
   const hard = pr.checks.filter((c) => c.hard && !c.ok);
   const soft = pr.checks.filter((c) => !c.hard && !c.ok);
   if (!pr.evaluated && !hard.length) {
@@ -1921,16 +1945,18 @@ function finishProbe(p) {
     }
     return;
   }
-  // the setup check only gives hints: single clipped or very dim steps are
-  // normal (the analysis uses comparison fits and the other run there), so
-  // the recording always continues and the exposure is never changed
+  // the exposure is never changed automatically between tries
   pr.ok = hard.length === 0;
-  pr.advisory = true;
-  pr.message = 'Setup check done – keep everything still, measuring…';
-  pr.warnings = hard.concat(soft).map((c) => c.message);
-  p.probeState = 'ok';
+  pr.warnings = soft.map((c) => c.message);
+  if (pr.ok) {
+    pr.message = 'Setup check OK – keep everything still, measuring…';
+  } else {
+    pr.message = 'Setup check FAILED: ' + hard.map((c) => c.message).join(' ') +
+      ' Click the light once to stop it (the recording is saved), fix this, then start again.';
+  }
+  p.probeState = pr.ok ? 'ok' : 'failed';
   showProbe(p);
-  signal(true);
+  signal(pr.ok);
 }
 
 // pass 2 (8×): the probe section is recorded at the fixed 8× exposure; only the
@@ -1970,19 +1996,22 @@ function showProbe(p) {
     $('probeSub').textContent = p.probeProgress || '';
     return;
   }
-  head.textContent = p.probeState === 'ok' ? 'Setup check done – keep everything still, measuring…'
-    : 'Setup check not evaluated';
-  if (p.probeState === 'ok') {
+  head.textContent = p.probeState === 'ok' ? 'Setup check OK – keep everything still, measuring…'
+    : p.probeState === 'failed' ? 'Setup check FAILED' : 'Setup check not evaluated';
+  if (p.probeState === 'failed') {
+    $('probeSub').textContent = pr.checks.filter((c) => c.hard && !c.ok).map((c) => c.message).join(' ') +
+      ' Click the light once to stop it (the recording is saved), fix this, then start again.';
+  } else if (p.probeState === 'ok') {
     $('probeSub').textContent = pr.checks.some((c) => !c.ok)
-      ? 'Notes below are only hints (single clipped or very dim steps are normal). The recording continues.' : '';
+      ? 'NOTE lines are only hints (for example clipped brightest steps are normal); the run is fine.' : '';
   } else {
     $('probeSub').textContent = pr.message || '';
   }
   for (const c of pr.checks) {
     const li = document.createElement('li');
-    li.className = c.ok ? 'ok' : 'warn';
+    li.className = c.ok ? 'ok' : c.hard ? 'fail' : 'warn';
     const tag = document.createElement('b');
-    tag.textContent = c.ok ? 'OK' : 'NOTE';
+    tag.textContent = c.ok ? 'OK' : c.hard ? 'FAIL' : 'NOTE';
     li.appendChild(tag);
     li.appendChild(document.createTextNode(` ${c.name}: ${c.value === null || c.value === undefined ? '–' : c.value}`));
     list.appendChild(li);
@@ -2084,11 +2113,12 @@ function finishPass(p, reason, warn) {
     exposureLockedT: p.exposureLockedT === undefined ? null : rnd(p.exposureLockedT, 3),
     aeTarget: p.aeTarget,
   };
-  const item = addResult(r, `${SEQ_INFO[p.seq].long} – ${PASS_TITLE[p.kind]}`, warn);
+  const probeFailed = p.probeState === 'failed';
+  const item = addResult(r, `${SEQ_INFO[p.seq].long} – ${PASS_TITLE[p.kind]}${probeFailed ? ' (setup check failed)' : ''}`, warn);
   // save right away, whatever happened: every recording can be useful
   if (item) { try { downloadItem(item); } catch (e) { console.warn('auto download failed', e); } }
   if (reason === 'complete' || reason === 'stopped by user') {
-    if (p.aeResult && p.aeResult.ok) doneKeys.add(p.seq + '-' + p.kind);
+    if (p.aeResult && p.aeResult.ok && !probeFailed) doneKeys.add(p.seq + '-' + p.kind);
     setStatus(`${passLabel(p.kind, p.n, p.of)} saved. Share or download it below.`, 'ok');
     setDetail(warn || '');
   }
