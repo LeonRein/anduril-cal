@@ -5,15 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111">
 <title>anduril-cal recorder</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <header>
-  <h1>anduril-cal recorder <small>v3</small></h1>
-  <span id="status">camera off</span>
+  <h1>anduril-cal recorder <small>v4</small></h1>
 </header>
 
 <main>
+  <section id="guide">
+    <div id="statusBox">
+      <p id="status">Loading…</p>
+      <p id="expLine"></p>
+      <p id="statusDetail"></p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <button id="btnStop" class="stop" hidden>Cancel</button>
+    </div>
+
+    <div id="passes">
+      <button class="pass" data-seq="aux" data-kind="short">Aux – pass 1 (short)</button>
+      <button class="pass" data-seq="aux" data-kind="long">Aux – pass 2 (long)</button>
+      <button class="pass" data-seq="main" data-kind="short">Main – pass 1 (short)</button>
+      <button class="pass" data-seq="main" data-kind="long">Main – pass 2 (long)</button>
+    </div>
+  </section>
+
   <section id="view">
     <div id="videoWrap">
       <video id="video" playsinline muted></video>
@@ -30,14 +46,27 @@
     </div>
   </section>
 
-  <section id="controls">
-    <div class="row">
-      <button id="btnStart">Start camera</button>
-      <select id="camSelect" title="camera"></select>
-    </div>
+  <section id="recordings">
+    <h2>Recordings</h2>
+    <p id="noRecs" class="hint">None yet. Finished passes appear here.</p>
+    <ul id="recList"></ul>
+    <button id="btnShareAll" disabled>Share all</button>
+    <p class="hint">Recordings live only in this page: share or download them before closing it.</p>
+  </section>
+
+  <details id="advanced">
+    <summary>Advanced</summary>
+
+    <fieldset id="camRow">
+      <legend>Camera</legend>
+      <div class="row">
+        <button id="btnStart">Start camera</button>
+        <select id="camSelect" title="camera"><option value="">rear camera (default)</option></select>
+      </div>
+    </fieldset>
 
     <fieldset id="camSettings" disabled>
-      <legend>Camera</legend>
+      <legend>Manual camera settings</legend>
       <div id="settingRows"></div>
       <div class="row">
         <label>Preset
@@ -52,7 +81,8 @@
         <button id="btnLock" title="read the current auto values and fix them">Lock current</button>
       </div>
       <p id="applyInfo" class="hint"></p>
-      <p class="hint">aw2016 PWM runs at 250 Hz: use exposure times that are multiples of 4 ms.</p>
+      <p class="hint">Exposure time and ISO sliders are logarithmic (0.1 ms … one frame, ISO up to 3200).
+        aw2016 PWM runs at 250 Hz: use exposure times that are multiples of 4 ms.</p>
     </fieldset>
 
     <fieldset id="roiSettings" disabled>
@@ -61,11 +91,10 @@
     </fieldset>
 
     <fieldset id="recSettings" disabled>
-      <legend>Recording</legend>
-      <label>Label <input id="label" type="text" placeholder="e.g. aux-short"></label>
+      <legend>Manual recording</legend>
+      <label>Label <input id="label" type="text" placeholder="e.g. test"></label>
       <div class="row">
         <button id="btnRec">Start recording</button>
-        <button id="btnExport" disabled>Export</button>
       </div>
       <p id="recInfo"></p>
     </fieldset>
@@ -75,9 +104,9 @@
       <button id="btnCopyCaps">Copy</button>
       <pre id="caps">–</pre>
     </details>
-  </section>
+  </details>
 </main>
 
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

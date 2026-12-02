@@ -3,7 +3,7 @@ name: Deploy app to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/pages.yml']
+    paths: ['app/**', 'sequences/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Copy sequence files into the app (the app reads their durations)
+        run: mkdir -p app/sequences && cp sequences/*.json app/sequences/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: app

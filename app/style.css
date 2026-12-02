@@ -6,6 +6,8 @@
   --line: #333;
   --accent: #4fa3ff;
   --warn: #ff6b5a;
+  --ok: #5ad17a;
+  --ready: #e0c040;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -16,29 +18,84 @@ body {
   font: 15px/1.4 system-ui, sans-serif;
 }
 header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
 }
 h1 { font-size: 17px; margin: 0; }
-#status { color: var(--muted); font-size: 13px; }
-#status.rec { color: var(--warn); font-weight: 600; }
+h2 { font-size: 16px; margin: 0 0 6px; }
 main { padding: 8px 16px 32px; display: grid; gap: 12px; }
-@media (min-width: 900px) { main { grid-template-columns: 3fr 2fr; } }
-#videoWrap { position: relative; width: 100%; background: #000; }
+@media (min-width: 900px) {
+  main { grid-template-columns: 2fr 3fr; align-items: start; }
+  #guide, #recordings, #advanced { grid-column: 1; }
+  #view { grid-column: 2; grid-row: 1 / span 3; }
+}
+
+#statusBox {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+#status { font-size: 18px; font-weight: 600; margin: 0; }
+#status.rec { color: var(--warn); }
+#status.ready { color: var(--ready); }
+#status.ok { color: var(--ok); }
+#status.warn, #status.error { color: var(--warn); }
+#expLine { margin: 6px 0 0; font-variant-numeric: tabular-nums; font-size: 14px; }
+#expLine:empty, #statusDetail:empty { display: none; }
+#statusDetail { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+#progress { width: 100%; margin-top: 8px; height: 10px; }
+button.stop {
+  margin-top: 10px;
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+  background: #3a1f1c;
+  border-color: var(--warn);
+}
+[hidden] { display: none !important; }
+
+#passes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+button.pass {
+  min-height: 72px;
+  font-size: 17px;
+  font-weight: 600;
+  border-radius: 8px;
+  background: #23324a;
+  border-color: #3b5a85;
+}
+button.pass.done { background: #1d3a26; border-color: #2f6b40; }
+button.pass.done::after { content: ' – done'; font-weight: 400; color: var(--muted); }
+button.pass.running { background: var(--warn); border-color: var(--warn); color: #000; opacity: 1; }
+button:disabled { opacity: .45; cursor: default; }
+
+#videoWrap { position: relative; width: 100%; background: #000; min-height: 60px; }
 video { width: 100%; display: block; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#graph { width: 100%; background: var(--panel); display: block; margin-top: 8px; }
+#graph { width: 100%; height: 160px; background: var(--panel); display: block; margin-top: 8px; }
 #readout { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 #readout b { font-weight: 600; }
+
+#recList { list-style: none; padding: 0; margin: 0 0 8px; }
+#recList li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.recTitle { font-weight: 600; }
+.warnText { color: var(--warn); }
+#btnShareAll { padding: 10px 16px; }
+
+#advanced > summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 fieldset {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px 10px;
   margin: 0 0 10px;
   background: var(--panel);
+  min-width: 0;
 }
 fieldset[disabled] { opacity: .5; }
 legend { color: var(--muted); padding: 0 4px; }
@@ -47,6 +104,10 @@ legend { color: var(--muted); padding: 0 4px; }
 .setting .out { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .setting input[type=range] { width: 100%; }
 .setting input[type=number] { width: 100%; }
+@media (max-width: 480px) {
+  .setting { grid-template-columns: 1fr 5em 4.5em; }
+  .setting > label { grid-column: 1 / -1; }
+}
 button, select, input[type=text], input[type=number] {
   font: inherit;
   color: var(--fg);
@@ -58,5 +119,6 @@ button, select, input[type=text], input[type=number] {
 button { cursor: pointer; }
 button.on { background: var(--warn); border-color: var(--warn); color: #000; }
 input[type=text] { width: 100%; }
+select { max-width: 100%; }
 .hint, #recInfo { color: var(--muted); font-size: 13px; margin: 4px 0; }
 pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 50vh; overflow: auto; }
