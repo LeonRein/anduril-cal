@@ -285,16 +285,21 @@ def build_main(anduril):
     return s
 
 
+SETTLE_STEP = 32   # steps right after a switch to a higher power path (the analysis skips 190 ms)
+
+
 def path12_blocks(s):
-    # path 1 -> 2: fixed reference on path 2, candidates on path 1 at 2.5 V (ratio 180..330)
+    # path 1 -> 2: fixed reference on path 2, candidates on path 1 at 2.5 V.
+    # Ratio range 70..220 (the second session measured about 107 at DAC 4, about 136 at DAC 7;
+    # the first guess, 180..330, missed the crossing).
     for d in [4, 5, 6, 7]:
         s.block = f"path12-d{d}"
-        lo = round(d * 1.024 / 2.5 * 180)
-        hi = min(1023, round(d * 1.024 / 2.5 * 330))
+        lo = round(d * 1.024 / 2.5 * 70)
+        hi = min(1023, round(d * 1.024 / 2.5 * 220))
         for a in range(lo - lo % 8, hi + 1, 8):
-            s.main(2, V10, d, "ref", ref=f"p2-d{d}")
+            s.main(2, V10, d, "ref", ticks=SETTLE_STEP, ref=f"p2-d{d}")
             s.main(1, V25, a, "cand", a=a)
-        s.main(2, V10, d, "ref", ref=f"p2-d{d}")
+        s.main(2, V10, d, "ref", ticks=SETTLE_STEP, ref=f"p2-d{d}")
         s.dark(GAP)
 
 
@@ -320,8 +325,10 @@ def build_mainlow(anduril):
     path12_blocks(s)
     s.block = "ramp"
     for level in range(1, LOW_TOP_LEVEL + 1):
-        # levels 1-5 are barely above dark: 4x the time
-        s.main(*ramp[level], "level", level=level, ticks=4 * STEP if level <= 5 else STEP)
+        # levels 1-5 are barely above dark: 4x the time; level 6 is the first on path 2
+        # (settling after the path switch)
+        s.main(*ramp[level], "level", level=level,
+               ticks=4 * STEP if level <= 5 else 2 * STEP if level == 6 else STEP)
     s.dark(GAP)
     sync(s, bright, 2, "sync-end")
     return s

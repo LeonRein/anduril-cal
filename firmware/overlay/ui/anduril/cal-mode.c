@@ -76,6 +76,8 @@ static uint8_t  cal_main_on;     // main LED driver currently enabled
 static uint8_t  cal_stopping;    // a state change is pending: do nothing more
 static uint8_t  cal_started;     // 0 while waiting for fresh ADC readings
 static uint8_t  cal_aux_lit;     // aux may be on (any PWM > 0 written)
+static uint8_t  cal_path;        // main LED power path while cal_main_on
+static uint8_t  cal_vref25;      // main LED DAC reference while cal_main_on
 
 
 ///// outputs /////
@@ -92,6 +94,15 @@ static void cal_main_off() {
     cal_main_on = 0;
 }
 
+// same pin pattern as set_power_path() in hwdef.c
+static void cal_set_paths(uint8_t path) {
+    LED_PATH1_PORT |= LED_PATH1_PIN;
+    if (path >= 2) LED_PATH2_PORT |= LED_PATH2_PIN;
+    else LED_PATH2_PORT &= ~LED_PATH2_PIN;
+    if (path >= 3) LED_PATH3_PORT |= LED_PATH3_PIN;
+    else LED_PATH3_PORT &= ~LED_PATH3_PIN;
+}
+
 // returns 0 if the setting is not allowed (nothing is changed then)
 static uint8_t cal_main_raw(uint8_t path, uint8_t vref25, uint16_t dac) {
     if ((path < 1) || (path > 3) || (vref25 > 1) || (dac > 1023)) return 0;
@@ -99,23 +110,31 @@ static uint8_t cal_main_raw(uint8_t path, uint8_t vref25, uint16_t dac) {
 
     FET_PORT.OUTCLR = (1 << FET_PIN);  // never the FET
 
-    // DAC to zero first, so no combination of old and new settings
-    // (like a high DAC value on a more sensitive path) can show up
-    DAC_LVL = 0;
     if (! cal_main_on) {
+        DAC_LVL = 0;
+        DAC_VREF = V10;
+        cal_set_paths(1);
         BCK_ENABLE_PORT |= (1 << BCK_ENABLE_PIN);
         delay_4ms(BCK_ON_DELAY/4);
         cal_main_on = 1;
+        cal_path = 1;
+        cal_vref25 = 0;
     }
     is_buck_currently_on = 1;
-    DAC_VREF = vref25 ? V25 : V10;
-    // same pin pattern as set_power_path() in hwdef.c
-    LED_PATH1_PORT |= LED_PATH1_PIN;
-    if (path >= 2) LED_PATH2_PORT |= LED_PATH2_PIN;
-    else LED_PATH2_PORT &= ~LED_PATH2_PIN;
-    if (path >= 3) LED_PATH3_PORT |= LED_PATH3_PIN;
-    else LED_PATH3_PORT &= ~LED_PATH3_PIN;
+
+    // Change in a safe order without turning the LED off in between (with
+    // the DAC at 0 between steps, path 2 at low DAC values stayed dark for
+    // up to ~100 ms): first every change that lowers the gain (lower Vref,
+    // fewer paths), then the DAC, then every change that raises the gain.
+    // So no setting in between is brighter than both the old and the new
+    // one, and path 3 only ever sees the new (checked) DAC value.
+    if (vref25 < cal_vref25) DAC_VREF = V10;
+    if (path < cal_path) cal_set_paths(path);
     DAC_LVL = dac << 6;  // DAC register is left-aligned
+    if (vref25 > cal_vref25) DAC_VREF = V25;
+    if (path > cal_path) cal_set_paths(path);
+    cal_path = path;
+    cal_vref25 = vref25;
     return 1;
 }
 
