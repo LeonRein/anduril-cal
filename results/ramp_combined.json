@@ -1,0 +1,1629 @@
+{
+ "format": "anduril-cal-ramp",
+ "version": 1,
+ "parts": [
+  "main"
+ ],
+ "ramp": [
+  {
+   "level": 1,
+   "path": 1,
+   "vref": 0,
+   "dac": 100,
+   "sources": {},
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 1
+   }
+  },
+  {
+   "level": 2,
+   "path": 1,
+   "vref": 0,
+   "dac": 359,
+   "sources": {},
+   "ratio_nominal": 3.59,
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 2
+   }
+  },
+  {
+   "level": 3,
+   "path": 1,
+   "vref": 0,
+   "dac": 790,
+   "sources": {},
+   "ratio_nominal": 2.200557103064067,
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 3
+   }
+  },
+  {
+   "level": 4,
+   "path": 1,
+   "vref": 1,
+   "dac": 588,
+   "sources": {},
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 4
+   }
+  },
+  {
+   "level": 5,
+   "path": 1,
+   "vref": 1,
+   "dac": 1023,
+   "sources": {},
+   "ratio_nominal": 1.739795918367347,
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 5
+   }
+  },
+  {
+   "level": 6,
+   "path": 2,
+   "vref": 0,
+   "dac": 17,
+   "sources": {},
+   "ratio": {
+    "value": null,
+    "sigma": null,
+    "valid": false,
+    "sources": []
+   },
+   "relative": {
+    "value": 1.0,
+    "sigma": 0.0,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 7,
+   "path": 2,
+   "vref": 0,
+   "dac": 21,
+   "sources": {
+    "main": {
+     "value": 1.235293680113284,
+     "sigma": 0.0031725752936010796,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.2352941176470589,
+   "ratio": {
+    "value": 1.235293680113284,
+    "sigma": 0.0031725752936010796,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 1.235293680113284,
+    "sigma": 0.0031725752936010796,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 8,
+   "path": 2,
+   "vref": 0,
+   "dac": 25,
+   "sources": {
+    "main": {
+     "value": 1.1904739221489475,
+     "sigma": 0.0010349518608673302,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1904761904761905,
+   "ratio": {
+    "value": 1.1904739221489475,
+    "sigma": 0.0010349518608673302,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 1.4705849123702688,
+    "sigma": 0.003987382260356076,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 9,
+   "path": 2,
+   "vref": 0,
+   "dac": 30,
+   "sources": {
+    "main": {
+     "value": 1.1999985393646149,
+     "sigma": 0.0005752649948288285,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.2,
+   "ratio": {
+    "value": 1.1999985393646149,
+    "sigma": 0.0005752649948288285,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 1.7646997468559626,
+    "sigma": 0.0048590629335951915,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 10,
+   "path": 2,
+   "vref": 0,
+   "dac": 36,
+   "sources": {
+    "main": {
+     "value": 1.1999976983660547,
+     "sigma": 0.0007190325117643938,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.2,
+   "ratio": {
+    "value": 1.1999976983660547,
+    "sigma": 0.0007190325117643938,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 2.117635634534315,
+    "sigma": 0.005967329927335888,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 11,
+   "path": 2,
+   "vref": 0,
+   "dac": 42,
+   "sources": {
+    "main": {
+     "value": 1.1666647543311608,
+     "sigma": 0.000735517616689795,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1666666666666667,
+   "ratio": {
+    "value": 1.1666647543311608,
+    "sigma": 0.000735517616689795,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 2.470570857326888,
+    "sigma": 0.007133979996170796,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 12,
+   "path": 2,
+   "vref": 0,
+   "dac": 49,
+   "sources": {
+    "main": {
+     "value": 1.1666655215256025,
+     "sigma": 0.0006126350392308419,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1666666666666667,
+   "ratio": {
+    "value": 1.1666655215256025,
+    "sigma": 0.0006126350392308419,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 2.882329837729229,
+    "sigma": 0.00845947180271943,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 13,
+   "path": 2,
+   "vref": 0,
+   "dac": 58,
+   "sources": {
+    "main": {
+     "value": 1.1836691829688837,
+     "sigma": 0.0007197045381895097,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.183673469387755,
+   "ratio": {
+    "value": 1.1836691829688837,
+    "sigma": 0.0007197045381895097,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 3.4117250040717915,
+    "sigma": 0.01022583683003967,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 14,
+   "path": 2,
+   "vref": 0,
+   "dac": 67,
+   "sources": {
+    "main": {
+     "value": 1.155172812823578,
+     "sigma": 0.0006377116589014684,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1551724137931034,
+   "ratio": {
+    "value": 1.155172812823578,
+    "sigma": 0.0006377116589014684,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 3.941131969534145,
+    "sigma": 0.012011302210242865,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 15,
+   "path": 2,
+   "vref": 0,
+   "dac": 77,
+   "sources": {
+    "main": {
+     "value": 1.1492505216069824,
+     "sigma": 0.0003507572842474227,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1492537313432836,
+   "ratio": {
+    "value": 1.1492505216069824,
+    "sigma": 0.0003507572842474227,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 4.52934797170907,
+    "sigma": 0.013873040892581647,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 16,
+   "path": 2,
+   "vref": 0,
+   "dac": 88,
+   "sources": {
+    "main": {
+     "value": 1.1428715698954357,
+     "sigma": 0.00026558505929569876,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1428571428571428,
+   "ratio": {
+    "value": 1.1428715698954357,
+    "sigma": 0.00026558505929569876,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 5.176463027029852,
+    "sigma": 0.015900671600384234,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 17,
+   "path": 2,
+   "vref": 0,
+   "dac": 100,
+   "sources": {
+    "main": {
+     "value": 1.1362409710086654,
+     "sigma": 0.0002737838142869371,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1363636363636365,
+   "ratio": {
+    "value": 1.1362409710086654,
+    "sigma": 0.0002737838142869371,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 5.8817093762228545,
+    "sigma": 0.018122495347535184,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 18,
+   "path": 2,
+   "vref": 0,
+   "dac": 114,
+   "sources": {
+    "main": {
+     "value": 1.1407572045847933,
+     "sigma": 0.00037844552833555303,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.14,
+   "ratio": {
+    "value": 1.1407572045847933,
+    "sigma": 0.00037844552833555303,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 6.709602346200152,
+    "sigma": 0.02079285379289748,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 19,
+   "path": 2,
+   "vref": 0,
+   "dac": 130,
+   "sources": {
+    "main": {
+     "value": 1.1391318077166934,
+     "sigma": 0.0003930722887197946,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1403508771929824,
+   "ratio": {
+    "value": 1.1391318077166934,
+    "sigma": 0.0003930722887197946,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 7.643121449687147,
+    "sigma": 0.023832180686782153,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 20,
+   "path": 2,
+   "vref": 0,
+   "dac": 147,
+   "sources": {
+    "main": {
+     "value": 1.1314014035517226,
+     "sigma": 0.00029700305246386626,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1307692307692307,
+   "ratio": {
+    "value": 1.1314014035517226,
+    "sigma": 0.00029700305246386626,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 8.647438335692314,
+    "sigma": 0.02705914883760349,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 21,
+   "path": 2,
+   "vref": 0,
+   "dac": 166,
+   "sources": {
+    "main": {
+     "value": 1.1292409976772455,
+     "sigma": 0.0002785578734446002,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.129251700680272,
+   "ratio": {
+    "value": 1.1292409976772455,
+    "sigma": 0.0002785578734446002,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 9.765041893549649,
+    "sigma": 0.030651098824328916,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 22,
+   "path": 2,
+   "vref": 0,
+   "dac": 186,
+   "sources": {
+    "main": {
+     "value": 1.1204246160390017,
+     "sigma": 0.00023948723888972653,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1204819277108433,
+   "ratio": {
+    "value": 1.1204246160390017,
+    "sigma": 0.00023948723888972653,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 10.94099331418513,
+    "sigma": 0.034421779422769236,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 23,
+   "path": 2,
+   "vref": 0,
+   "dac": 209,
+   "sources": {
+    "main": {
+     "value": 1.1231201527291523,
+     "sigma": 0.00025211916254933156,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1236559139784945,
+   "ratio": {
+    "value": 1.1231201527291523,
+    "sigma": 0.00025211916254933156,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 12.288050082036237,
+    "sigma": 0.038758078425229735,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 24,
+   "path": 2,
+   "vref": 0,
+   "dac": 234,
+   "sources": {
+    "main": {
+     "value": 1.1202096418762977,
+     "sigma": 0.0002812401155326935,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1196172248803828,
+   "ratio": {
+    "value": 1.1202096418762977,
+    "sigma": 0.0002812401155326935,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 13.765192181755824,
+    "sigma": 0.04355449596070882,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 25,
+   "path": 2,
+   "vref": 0,
+   "dac": 262,
+   "sources": {
+    "main": {
+     "value": 1.120098173675369,
+     "sigma": 0.00025589719274844084,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1196581196581197,
+   "ratio": {
+    "value": 1.120098173675369,
+    "sigma": 0.00025589719274844084,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 15.418366623075165,
+    "sigma": 0.04891231368353377,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 26,
+   "path": 2,
+   "vref": 0,
+   "dac": 292,
+   "sources": {
+    "main": {
+     "value": 1.113179471392823,
+     "sigma": 0.0002087697378085163,
+     "valid": true,
+     "sources": [
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1145038167938932,
+   "ratio": {
+    "value": 1.113179471392823,
+    "sigma": 0.0002087697378085163,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 17.163409207215558,
+    "sigma": 0.05454324823210239,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 27,
+   "path": 2,
+   "vref": 0,
+   "dac": 325,
+   "sources": {
+    "main": {
+     "value": 1.1134189705264033,
+     "sigma": 0.00021672630766599667,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1130136986301369,
+   "ratio": {
+    "value": 1.1134189705264033,
+    "sigma": 0.00021672630766599667,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 19.11006541022134,
+    "sigma": 0.060843300853969315,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 28,
+   "path": 2,
+   "vref": 0,
+   "dac": 361,
+   "sources": {
+    "main": {
+     "value": 1.111435264889177,
+     "sigma": 0.0001869558489216353,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1107692307692307,
+   "ratio": {
+    "value": 1.111435264889177,
+    "sigma": 0.0001869558489216353,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 21.23960061125885,
+    "sigma": 0.06771770346613563,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 29,
+   "path": 2,
+   "vref": 0,
+   "dac": 400,
+   "sources": {
+    "main": {
+     "value": 1.1073116037083457,
+     "sigma": 0.0001604418645970424,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)",
+      "main-8x (8\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.10803324099723,
+   "ratio": {
+    "value": 1.1073116037083457,
+    "sigma": 0.0001604418645970424,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 23.5188562149778,
+    "sigma": 0.07506199187434613,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 30,
+   "path": 2,
+   "vref": 0,
+   "dac": 442,
+   "sources": {
+    "main": {
+     "value": 1.1062762606984387,
+     "sigma": 0.00042279392016720326,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.105,
+   "ratio": {
+    "value": 1.1062762606984387,
+    "sigma": 0.00042279392016720326,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 26.018352309409874,
+    "sigma": 0.08363253588890175,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 31,
+   "path": 2,
+   "vref": 0,
+   "dac": 488,
+   "sources": {
+    "main": {
+     "value": 1.103576568879199,
+     "sigma": 0.00044800493224310937,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1040723981900453,
+   "ratio": {
+    "value": 1.103576568879199,
+    "sigma": 0.00044800493224310937,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 28.71324396950873,
+    "sigma": 0.0930280622060598,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 32,
+   "path": 2,
+   "vref": 0,
+   "dac": 538,
+   "sources": {
+    "main": {
+     "value": 1.1019619512540961,
+     "sigma": 0.0004344586584479904,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1024590163934427,
+   "ratio": {
+    "value": 1.1019619512540961,
+    "sigma": 0.0004344586584479904,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 31.64090235147475,
+    "sigma": 0.10326961154897578,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 33,
+   "path": 2,
+   "vref": 0,
+   "dac": 593,
+   "sources": {
+    "main": {
+     "value": 1.1010370451164644,
+     "sigma": 0.00039960605420093925,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.1022304832713754,
+   "ratio": {
+    "value": 1.1010370451164644,
+    "sigma": 0.00039960605420093925,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 34.83780562988635,
+    "sigma": 0.11440451133994387,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 34,
+   "path": 2,
+   "vref": 0,
+   "dac": 652,
+   "sources": {
+    "main": {
+     "value": 1.1000934742874884,
+     "sigma": 0.0003279856725116586,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0994940978077572,
+   "ratio": {
+    "value": 1.1000934742874884,
+    "sigma": 0.0003279856725116586,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 38.3248426319339,
+    "sigma": 0.1263732827513209,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 35,
+   "path": 2,
+   "vref": 0,
+   "dac": 715,
+   "sources": {
+    "main": {
+     "value": 1.0981560825291588,
+     "sigma": 0.0003039676171108569,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0966257668711656,
+   "ratio": {
+    "value": 1.0981560825291588,
+    "sigma": 0.0003039676171108569,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 42.08665904823102,
+    "sigma": 0.13926568260459365,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 36,
+   "path": 2,
+   "vref": 0,
+   "dac": 784,
+   "sources": {
+    "main": {
+     "value": 1.0984238864634641,
+     "sigma": 0.0002949205777748621,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0965034965034965,
+   "ratio": {
+    "value": 1.0984238864634641,
+    "sigma": 0.0002949205777748621,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 46.228991600020635,
+    "sigma": 0.15347549057685908,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 37,
+   "path": 2,
+   "vref": 0,
+   "dac": 858,
+   "sources": {
+    "main": {
+     "value": 1.093950074576645,
+     "sigma": 0.00030297341258981756,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.094387755102041,
+   "ratio": {
+    "value": 1.093950074576645,
+    "sigma": 0.00030297341258981756,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 50.57220880844567,
+    "sigma": 0.16847772463560234,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 38,
+   "path": 2,
+   "vref": 0,
+   "dac": 938,
+   "sources": {
+    "main": {
+     "value": 1.0919489398217928,
+     "sigma": 0.00029663176456917625,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0932400932400932,
+   "ratio": {
+    "value": 1.0919489398217928,
+    "sigma": 0.00029663176456917625,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 55.222269792828584,
+    "sigma": 0.18457968321173776,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 39,
+   "path": 2,
+   "vref": 1,
+   "dac": 419,
+   "sources": {
+    "main": {
+     "value": 1.094084837329466,
+     "sigma": 0.0002587014212380642,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio": {
+    "value": 1.094084837329466,
+    "sigma": 0.0002587014212380642,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 60.417848063250744,
+    "sigma": 0.20245051595351407,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 40,
+   "path": 2,
+   "vref": 1,
+   "dac": 457,
+   "sources": {
+    "main": {
+     "value": 1.0904584217674316,
+     "sigma": 0.00022569071898512666,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.090692124105012,
+   "ratio": {
+    "value": 1.0904584217674316,
+    "sigma": 0.00022569071898512666,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 65.88315124563688,
+    "sigma": 0.2211845834566413,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 41,
+   "path": 2,
+   "vref": 1,
+   "dac": 497,
+   "sources": {
+    "main": {
+     "value": 1.0882722986647457,
+     "sigma": 0.00020856468936003895,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.087527352297593,
+   "ratio": {
+    "value": 1.0882722986647457,
+    "sigma": 0.00020856468936003895,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 71.69880844936635,
+    "sigma": 0.24110093632361135,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 42,
+   "path": 2,
+   "vref": 1,
+   "dac": 541,
+   "sources": {
+    "main": {
+     "value": 1.0905799425073426,
+     "sigma": 0.00020310546894770277,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0885311871227363,
+   "ratio": {
+    "value": 1.0905799425073426,
+    "sigma": 0.00020310546894770277,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 78.19328239655492,
+    "sigma": 0.2633427924064142,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 43,
+   "path": 2,
+   "vref": 1,
+   "dac": 588,
+   "sources": {
+    "main": {
+     "value": 1.0869157388569062,
+     "sigma": 0.0002500350404278644,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0868761552680222,
+   "ratio": {
+    "value": 1.0869157388569062,
+    "sigma": 0.0002500350404278644,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 84.9895093096982,
+    "sigma": 0.28689836714822553,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 44,
+   "path": 2,
+   "vref": 1,
+   "dac": 638,
+   "sources": {
+    "main": {
+     "value": 1.0837210464850566,
+     "sigma": 0.00028722126121148337,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0850340136054422,
+   "ratio": {
+    "value": 1.0837210464850566,
+    "sigma": 0.00028722126121148337,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 92.10491996935761,
+    "sigma": 0.3118745972387,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 45,
+   "path": 2,
+   "vref": 1,
+   "dac": 692,
+   "sources": {
+    "main": {
+     "value": 1.0842413178502905,
+     "sigma": 0.0002488507825392239,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.084639498432602,
+   "ratio": {
+    "value": 1.0842413178502905,
+    "sigma": 0.0002488507825392239,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 99.86395980807184,
+    "sigma": 0.33892323146220044,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 46,
+   "path": 2,
+   "vref": 1,
+   "dac": 750,
+   "sources": {
+    "main": {
+     "value": 1.0834960429259002,
+     "sigma": 0.00018391974742793673,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.083815028901734,
+   "ratio": {
+    "value": 1.0834960429259002,
+    "sigma": 0.00018391974742793673,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 108.20220528295698,
+    "sigma": 0.3676810135301454,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 47,
+   "path": 2,
+   "vref": 1,
+   "dac": 811,
+   "sources": {
+    "main": {
+     "value": 1.0813356785231931,
+     "sigma": 0.00014543686543306433,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0813333333333333,
+   "ratio": {
+    "value": 1.0813356785231931,
+    "sigma": 0.00014543686543306433,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 117.00290506735212,
+    "sigma": 0.39789790569425243,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 48,
+   "path": 2,
+   "vref": 1,
+   "dac": 876,
+   "sources": {
+    "main": {
+     "value": 1.0808238921778752,
+     "sigma": 0.00032367699787332727,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0801479654747226,
+   "ratio": {
+    "value": 1.0808238921778752,
+    "sigma": 0.00032367699787332727,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 126.45953525101396,
+    "sigma": 0.43172182192825975,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 49,
+   "path": 2,
+   "vref": 1,
+   "dac": 946,
+   "sources": {
+    "main": {
+     "value": 1.07981885294141,
+     "sigma": 0.00035378764106947045,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0799086757990868,
+   "ratio": {
+    "value": 1.07981885294141,
+    "sigma": 0.00035378764106947045,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 136.55339029825367,
+    "sigma": 0.46832330108274434,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 50,
+   "path": 2,
+   "vref": 1,
+   "dac": 1020,
+   "sources": {
+    "main": {
+     "value": 1.0779260271895168,
+     "sigma": 0.00036330145258888863,
+     "valid": true,
+     "sources": [
+      "main-1x (1\u00d7 exposure)"
+     ],
+     "source": "direct"
+    }
+   },
+   "ratio_nominal": 1.0782241014799154,
+   "ratio": {
+    "value": 1.0779260271895168,
+    "sigma": 0.00036330145258888863,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 147.1944535034561,
+    "sigma": 0.5072496859235464,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 51,
+   "path": 3,
+   "vref": 0,
+   "dac": 20,
+   "sources": {
+    "main": {
+     "value": 1.079960056492574,
+     "sigma": 0.0011366447467805946,
+     "valid": true,
+     "fit": "path23",
+     "source": "path23 fit"
+    }
+   },
+   "ratio": {
+    "value": 1.079960056492574,
+    "sigma": 0.0011366447467805946,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 158.964130320986,
+    "sigma": 0.5727888257146718,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 52,
+   "path": 3,
+   "vref": 0,
+   "dac": 21,
+   "sources": {
+    "main": {
+     "value": 1.0570708043354613,
+     "sigma": 0.00017236771185640231,
+     "valid": true,
+     "fit": "path23",
+     "source": "path23 fit"
+    }
+   },
+   "ratio": {
+    "value": 1.0570708043354613,
+    "sigma": 0.00017236771185640231,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 168.03634109889174,
+    "sigma": 0.6060980130695545,
+    "valid": true,
+    "to": 6
+   }
+  },
+  {
+   "level": 53,
+   "path": 3,
+   "vref": 0,
+   "dac": 23,
+   "sources": {
+    "main": {
+     "value": 1.1079791516356172,
+     "sigma": 0.00030851604554739235,
+     "valid": true,
+     "fit": "path23",
+     "source": "path23 fit"
+    }
+   },
+   "ratio": {
+    "value": 1.1079791516356172,
+    "sigma": 0.0003085160455473923,
+    "valid": true,
+    "sources": [
+     "main"
+    ]
+   },
+   "relative": {
+    "value": 186.18076265470327,
+    "sigma": 0.673542037819341,
+    "valid": true,
+    "to": 6
+   }
+  }
+ ]
+}
