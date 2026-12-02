@@ -143,11 +143,19 @@ def build_aux():
     green(s, True, 5, 15, 255, "anchor")
     s.dark(GAP)
 
-    s.block = "lone-rows"   # loneoceans' standby rows: 5 mA, CUR 4:1:1 (green 1)
-    for p in [2, 6, 24, 75, 127, 150, 255]:
-        green(s, False, 5, 1, p, "exp-row", p=p)
-    for q in [1, 2, 4, 8, 16, 32, 64, 128, 255]:
-        green(s, True, 5, 1, q, "ruler-row", q=q)
+    # the low end of the exponential curve (loneoceans' standby rows use p = 2, 6,
+    # 24, 75, 150), with 6x more light: red at 30 mA, CUR 15 (the stock maximum for
+    # red), measured on the camera's red channel with its own linear ruler
+    s.block = "exp-low-red"
+    red = lambda linear, pwm, tag, **kw: s.aux(linear, 30, (15, 0, 0), (pwm, 0, 0), tag, **kw)
+    for q in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
+              128, 160, 192, 224, 255]:
+        red(True, q, "ruler", q=q)
+    for p in range(0, 101):
+        if p % 32 == 0:
+            red(True, 255, "anchor")
+        red(False, p, "exp", p=p)
+    red(True, 255, "anchor")
     s.dark(GAP)
 
     # current range ratios: reference A = range k at PWM 255,
