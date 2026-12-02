@@ -18,7 +18,7 @@ a linear ruler (not extrapolated by a model).
 | A3 | f(p) for p ≥ 24, whole curve | σ ≤ 2 % where measured | bug report, emulator model of the chip | exp-curve, exp-low-red |
 | A4 | Current range ratios 5→10, 10→15, 15→30 mA | σ ≤ 0.3 % each; 5→30 consistent with the product within 2σ | correcting the auto-ranging multipliers, so range changes show < 1 % steps | range-* |
 | A5 | Linearity of the linear PWM mode (PWM ruler vs CUR ruler) | deviation ≤ 1 % | validates the ruler assumption | ruler-pwm, ruler-cur |
-| A6 | Same exponential curve on red and green | ratio within 1 ± 0.02 over the overlap | validates combining red and green | exp-curve, exp-low-red |
+| A6 | Same exponential curve on red, green and blue | ratio within 1 ± 0.02 where both are measured | validates combining the colors, and applying the converted values to all three | exp-curve, exp-low-red, exp-check-blue |
 
 ## Lume10 main LED (main sequence)
 

@@ -164,6 +164,17 @@ def build_aux():
     red(True, 255, "anchor")
     s.dark(GAP)
 
+    # blue check: is the exponential curve the same on the blue LED? (the stock
+    # standby rows use all three colors). Blue at 10 mA, CUR 15: the stock maximum.
+    s.block = "exp-check-blue"
+    blue = lambda linear, pwm, tag, **kw: s.aux(linear, 10, (0, 0, 15), (0, 0, pwm), tag, **kw)
+    for q in [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 255]:
+        blue(True, q, "ruler", q=q)
+    for p in [24, 48, 64, 80, 96, 112, 128, 160, 192, 224, 255]:
+        blue(False, p, "exp", p=p)
+    blue(True, 255, "anchor")
+    s.dark(GAP)
+
     # current range ratios: reference A = range k at PWM 255,
     # candidates B = range k+1 around the nominal PWM, alternating;
     # green CUR 4 keeps the current within the stock maximum (the ratio of the
