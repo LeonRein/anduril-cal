@@ -74,3 +74,21 @@ uv run analysis/run.py data/*.json --out results/
 ## Afterwards
 
 Flash the normal firmware again (see `~/checkout/flashlights/lights/fireflies-e12-eclipse.md`).
+
+## Applying the results (E12 / Lume10)
+
+1. Analyse the dim run (the bright run of the first session is in `results/main.json`):
+   ```bash
+   uv run analysis/run.py data/mainlow-1x_<new>.json data/mainlow-8x_<new>.json --out results/
+   ```
+   `results/mainlow.md` must show a path 1 → 2 fit (G, d0).
+2. Preview the recomputed main ramp (levels 1–50; path 3 stays as it is):
+   ```bash
+   python3 tools/lume10_ramp.py --anduril ~/checkout/anduril --main results/main.json --mainlow results/mainlow.json
+   ```
+3. Build the E12 firmware (fork branch `aw2016-calibrated` + this ramp + half-speed hue, EEPROM
+   preset) into `~/checkout/flashlights/firmware/fork-<commit>-e12-cal/`, then flash as its README says:
+   ```bash
+   ~/checkout/flashlights/tools/build-e12-fork.sh
+   ```
+The aw2016 current range factors are already in the fork (`AW2016_RANGE_UNITS`, from `results/aux.json`).
