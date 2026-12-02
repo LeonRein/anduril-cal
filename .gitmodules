@@ -1,3 +1,6 @@
 [submodule "anduril"]
 	path = anduril
 	url = https://github.com/LeonRein/anduril.git
+[submodule "emu"]
+	path = emu
+	url = https://github.com/LeonRein/anduril-emu.git

@@ -10,7 +10,8 @@ First target: Fireflies E12 Eclipse with the Lume10 driver (AVR32DD20, aw2016 au
 3. Measurement app: first a camera capability page → GitHub Pages (ask before creating/pushing
    the GitHub repo) → test on the Pixel whether Chrome allows manual exposure. Then the full app.
 4. Calibration firmware (fork + calibration mode, Off → `15H`) with aux and main LED sequences,
-   safety cut-offs, and a host simulator to verify it before it runs on the light.
+   safety cut-offs, verified in [anduril-emu](https://github.com/LeonRein/anduril-emu) before it
+   runs on the light.
 5. Analysis (Python), tested first with synthetic data.
 6. Measurement: flash the calibration firmware, run aux and main LED sequences, each with a short
    and a long exposure.
@@ -57,7 +58,8 @@ There are three places where brightness ranges meet and the firmware has to *ass
 anduril/                 submodule: github.com/LeonRein/anduril, pinned to 1aab8fb
 firmware/overlay/        files laid over a copy of the fork for the calibration build
 firmware/build.sh        git archive of the submodule → build/, overlay, ./make
-firmware/sim/            host simulator: calibration logic compiled for the PC, mocked hardware
+emu/                     submodule: github.com/LeonRein/anduril-emu (runs the real binary)
+firmware/test/           node tests: the calibration build in anduril-emu
 sequences/*.json         single source of truth for firmware and analysis
 tools/gen-sequence.py    JSON → validated C table (PROGMEM) for the firmware
 app/                     measurement web app (GitHub Pages)
@@ -96,13 +98,18 @@ meanings are quoted.
 
 ### Verification before it runs on the light
 
-- **Host simulator** (`firmware/sim/`): the calibration state machine and the sequence table are
-  compiled for the PC with mocked hardware (DAC, Vref, path pins, buck enable, aw2016 registers,
-  temperature, voltage, button, ticks). Tests:
-  - every sequence plays to the end with exactly the expected timing and register values;
-  - no output ever exceeds the limits (checked on every simulated register write);
-  - abort paths: button press, temperature rise, low voltage, at random points (randomized runs);
-  - after every exit everything is off.
+- **anduril-emu** (`emu/` submodule) runs the real calibration `.elf` instruction by instruction,
+  with models of the AVR32DD20 peripherals (DAC, Vref, ports, ADC temperature/voltage, TWI),
+  the Lume10 board (buck enable, current-sense paths, FET) and the aw2016. Node tests in
+  `firmware/test/`:
+  - every sequence plays to the end with the expected timing and output for each step
+    (main path / DAC / Vref, aw2016 IMAX / CUR / PWM / LCTR);
+  - no output ever exceeds the limits: checked on every I/O write via the emulator's `io` event,
+    FET never on;
+  - abort paths: button press, temperature rise (`setTemperature`), low battery (`setBattery`),
+    injected at many points of each sequence;
+  - after every exit everything is off and the light is back in Off mode;
+  - normal Anduril use (the emulator's existing firmware tests) still passes on the calibration build.
 - The same limit checks run in `gen-sequence.py` on the real tables.
 - Code review of the calibration code before flashing.
 - On the light: first the aux sequence, then the main LED sequence, with the light in hand.

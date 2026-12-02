@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111">
+<title>anduril-cal recorder</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>anduril-cal recorder</h1>
+  <span id="status">camera off</span>
+</header>
+
+<main>
+  <section id="view">
+    <div id="videoWrap">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <canvas id="graph" height="160"></canvas>
+    <div id="readout">
+      <span>R <b id="vR">–</b></span>
+      <span>G <b id="vG">–</b></span>
+      <span>B <b id="vB">–</b></span>
+      <span>sat <b id="vSat">–</b></span>
+      <span>fps <b id="vFps">–</b></span>
+      <span>noise <b id="vNoise">–</b></span>
+    </div>
+  </section>
+
+  <section id="controls">
+    <div class="row">
+      <button id="btnStart">Start camera</button>
+      <select id="camSelect" title="camera"></select>
+    </div>
+
+    <fieldset id="camSettings" disabled>
+      <legend>Camera</legend>
+      <div id="settingRows"></div>
+      <div class="row">
+        <label>Preset
+          <select id="preset">
+            <option value="">–</option>
+            <option value="8">short (8 ms)</option>
+            <option value="16">medium (16 ms)</option>
+            <option value="32">long (32 ms)</option>
+          </select>
+        </label>
+        <button id="btnApply">Apply</button>
+        <button id="btnLock" title="read the current auto values and fix them">Lock current</button>
+      </div>
+      <p class="hint">aw2016 PWM runs at 250 Hz: use exposure times that are multiples of 4 ms.</p>
+    </fieldset>
+
+    <fieldset id="roiSettings" disabled>
+      <legend>Measurement region</legend>
+      <label>Size <input id="roiSize" type="range" min="10" max="100" value="40"> <span id="roiSizeV">40 %</span></label>
+    </fieldset>
+
+    <fieldset id="recSettings" disabled>
+      <legend>Recording</legend>
+      <label>Label <input id="label" type="text" placeholder="e.g. aux-short"></label>
+      <div class="row">
+        <button id="btnRec">Start recording</button>
+        <button id="btnExport" disabled>Export</button>
+      </div>
+      <p id="recInfo"></p>
+    </fieldset>
+
+    <details>
+      <summary>Capabilities and current settings</summary>
+      <button id="btnCopyCaps">Copy</button>
+      <pre id="caps">–</pre>
+    </details>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
