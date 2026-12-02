@@ -27,12 +27,37 @@ def robust_mean(x):
     return m, eff * sd / np.sqrt(n)
 
 
+# Main LED steps that switch to a higher power path (1 -> 2, 2 -> 3) settle slowly: the calibration
+# firmware sets the DAC to 0 between steps, and at low DAC values on the new path the regulator
+# needs up to ~180 ms to come back (measured: path 2 DAC 4 is dark for ~100 ms after path 1,
+# DAC 17 for ~30 ms).  Those steps use only the time after SETTLE_MS, up to 95 % of the step.
+SETTLE_MS = 190.0
+SETTLE_END = 0.95
+
+
+def settles_slowly(steps, i):
+    """main LED step i comes right after a main LED step on a lower power path"""
+    if i == 0:
+        return False
+    a, b = steps[i - 1], steps[i]
+    return (a.get("kind") == 2 and b.get("kind") == 2 and a.get("path") is not None
+            and b.get("path") is not None and b["path"] > a["path"])
+
+
 def step_windows(seq, model, fraction=WINDOW_FRACTION):
-    """time windows (ms) of the middle `fraction` of every step"""
-    st = np.array([s["start_tick"] for s in seq["steps"]], dtype=float)
-    n = np.array([s["ticks"] for s in seq["steps"]], dtype=float)
+    """time windows (ms) of the middle `fraction` of every step (later for slowly settling steps)"""
+    steps = seq["steps"]
+    st = np.array([s["start_tick"] for s in steps], dtype=float)
+    n = np.array([s["ticks"] for s in steps], dtype=float)
     margin = 0.5 * (1 - fraction) * n
-    return model.t(st + margin), model.t(st + n - margin), model.t(st + 0.5 * n)
+    lo, hi, mid = model.t(st + margin), model.t(st + n - margin), model.t(st + 0.5 * n)
+    for i in range(len(steps)):
+        if settles_slowly(steps, i):
+            t0 = model.t(st[i])
+            lo[i] = max(lo[i], t0 + SETTLE_MS)
+            hi[i] = model.t(st[i] + SETTLE_END * n[i])
+            mid[i] = 0.5 * (lo[i] + hi[i])
+    return lo, hi, mid
 
 
 def window_stats(t, v, lo, hi, sat=None):
