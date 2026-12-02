@@ -27,7 +27,12 @@ a linear ruler (not extrapolated by a model).
 | M1 | Path 2 → 3 gain ratio and path 3 offset (DAC 12…18 at 1.024 V) | gain σ ≤ 0.3 %, offset σ ≤ 0.2 DAC counts | a ramp table without the step at level 50 → 51 (< 1 %) | path23-* |
 | M2 | Path 1 → 2 gain ratio | σ ≤ 2 % | the step at level 5 → 6 (moon levels) | mainlow: path12-* |
 | M3 | Vref ratio 2.5 V / 1.024 V on path 2 | σ ≤ 0.3 % | validation (expected 2.441) | vref |
-| M4 | Level-to-level ratios of the current ramp, levels 1 … 53 | σ ≤ 1 % per step | checking the result, finding other steps | mainlow: ramp (levels 1–12); main: ramp (levels 6–53) |
+| M4 | Level-to-level ratios of the current ramp, levels 3 … 53 (levels 1–2 where measurable) | σ ≤ 1 % per step | checking the result, finding other steps | mainlow: ramp (levels 1–12); main: ramp (levels 6–53) |
+
+Levels 1 and 2 (moon) are below what the phone camera resolves: in the first dim run, level 1
+stayed at the camera's black clamp even at 8× the exposure set on level 12 (the camera crushes
+everything below about 1/1000 of the preview). The dim run's long pass therefore uses ×24 (the
+ISO limit), and its setup check only requires the path 1 → 2 reference step.
 
 ## Assumptions (not measured)
 

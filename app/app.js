@@ -4,7 +4,7 @@
 // exposure control; mean brightness of a region per frame. Every run starts with a
 // probe section (bright and dim test steps) that the app checks live in pass 1.
 
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -99,14 +99,18 @@ const SEQ_INFO = {
     setup: 'the light head a few cm from the card' },
   main: { title: 'Main', long: 'Main LED (bright)', button: '2C', channel: 'max', pwm: false,
     setup: 'the light 10–30 cm from the card' },
+  // the dim run needs more than ×8: the phone crushes everything below about
+  // 1/1000 of the preview to black, so its second pass uses ×24 (ISO limit)
   mainlow: { title: 'Main dim', long: 'Main LED (dim)', button: '3C', channel: 'max', pwm: false,
-    setup: 'paper directly on the light head, the lit paper filling the box' },
+    hiFactor: 24, setup: 'paper directly on the light head, the lit paper filling the box' },
 };
 const SEQ_ORDER = ['aux', 'main', 'mainlow'];
 // both passes play the same sequence; only the camera exposure differs
 const KINDS = ['1x', '8x'];
-const PASS_TITLE = { '1x': '1× exposure', '8x': '8× exposure' };
+// pass '8x' is the long-exposure pass: ×8, or the sequence's hiFactor
 const FACTOR_8X = 8;
+function hiFactor(seq) { return (SEQ_INFO[seq] && SEQ_INFO[seq].hiFactor) || FACTOR_8X; }
+function passTitle(seq, kind) { return kind === '1x' ? '1× exposure' : `${hiFactor(seq)}× exposure`; }
 const STOP_DRIFT = 1.07;     // MCU clock may be up to 5 % slow
 const STOP_EXTRA_MS = 5000;
 const DARK = 1;              // step kind: everything off
@@ -1001,8 +1005,8 @@ function autoModeSet() {
 }
 
 // "Pass 1 of 2 (1× exposure)" in a pair, "Single pass (8× exposure)" otherwise
-function passLabel(kind, n, of) {
-  return of > 1 ? `Pass ${n} of ${of} (${PASS_TITLE[kind]})` : `Single pass (${PASS_TITLE[kind]})`;
+function passLabel(seq, kind, n, of) {
+  return of > 1 ? `Pass ${n} of ${of} (${passTitle(seq, kind)})` : `Single pass (${passTitle(seq, kind)})`;
 }
 
 // one button: both passes of a sequence (or a single pass from Advanced)
@@ -1049,7 +1053,7 @@ async function runPass(seq, kind, opts) {
     wallOff: 0,
   };
   if (scale < 1) p.notes.push(`exposure target lowered to ${p.aeTarget} (×${scale.toFixed(2)} in linear light after a clipped probe step)`);
-  const lbl = passLabel(kind, opts.n, opts.of);
+  const lbl = passLabel(seq, kind, opts.n, opts.of);
   $('passLine').textContent = `${info.long} · ${lbl}`;
   updatePassUI();
   let result = { ok: false, reason: 'error' };
@@ -1200,14 +1204,15 @@ async function runPass(seq, kind, opts) {
     // 6. 8× pass: 8 × the converged exposure (exposureTime first, then ISO)
     p.exposureFactor = 1;
     if (kind === '8x') {
-      const exp = await applyExposure(p, planExposure(ae.exp.X * FACTOR_8X, info.pwm, 'nearest'));
+      const fHi = hiFactor(seq);
+      const exp = await applyExposure(p, planExposure(ae.exp.X * fHi, info.pwm, 'nearest'));
       p.exposureFactor = exp.X / ae.exp.X;
       const m = await measureStable(p);
       logAe(p, '8x', exp, m);
       p.exposureLockedT = m.t;
-      if (p.exposureFactor < FACTOR_8X * 0.95) {
-        p.notes.push(`exposure factor only ×${p.exposureFactor.toFixed(2)} instead of ×8 (camera limits)`);
-        if (!warn) warn = `Only ×${p.exposureFactor.toFixed(1)} exposure was possible instead of ×8 (camera limits).`;
+      if (p.exposureFactor < fHi * 0.95) {
+        p.notes.push(`exposure factor only ×${p.exposureFactor.toFixed(2)} instead of ×${fHi} (camera limits)`);
+        if (!warn) warn = `Only ×${p.exposureFactor.toFixed(1)} exposure was possible instead of ×${fHi} (camera limits).`;
       }
     } else {
       logAe(p, 'final', ae.exp, ae.m);
@@ -1597,7 +1602,7 @@ function dimFail(p, st, counts, darkLevel, factor) {
       'or use a diffuser, or make the measurement box smaller under Advanced');
   }
   if (p.aeScale < 1) acts.push('the exposure was lowered after a clipped bright step earlier, which costs signal here');
-  if (factor < FACTOR_8X * 0.95) acts.push(`the camera only allowed ×${factor.toFixed(1)} instead of ×8`);
+  if (factor < hiFactor(p.seq) * 0.95) acts.push(`the camera only allowed ×${factor.toFixed(1)} instead of ×${hiFactor(p.seq)}`);
   if (!acts.length) {
     acts.push('the setup looks fine, so this is a limit of the camera: moving the light does not help, because the ' +
       'app exposes for the brightest step and the ratio stays the same. This step cannot be measured with this ' +
@@ -1707,7 +1712,7 @@ async function probeSteps(p) {
   const info = SEQ_INFO[p.seq];
   const msNom = 1000 / S.tick_hz_nominal;
   const add = (c) => pr.checks.push(Object.assign({ hard: true }, c));
-  p.plan8 = planExposure(p.lockPlan.X * FACTOR_8X, info.pwm, 'nearest');
+  p.plan8 = planExposure(p.lockPlan.X * hiFactor(p.seq), info.pwm, 'nearest');
   p.planQ = planExposure(p.lockPlan.X * QUARTER, info.pwm, 'down');
   const factor8 = p.plan8.X / p.lockPlan.X;
   pr.exposures = { x1: expOut(p.lockPlan), x8: expOut(p.plan8), quarter: expOut(p.planQ), factor8: rnd(factor8, 4) };
@@ -1907,8 +1912,9 @@ async function probeSteps(p) {
       message: ok ? 'same settings as before (no repeated bright step in this sequence to compare levels)'
         : 'The camera reports a different exposure after switching back from 8×.' });
   }
-  add({ name: '8× exposure', ok: factor8 >= FACTOR_8X * 0.95, hard: false, value: `×${factor8.toFixed(2)}`, need: '×8',
-    message: factor8 >= FACTOR_8X * 0.95 ? 'possible' : `Only ×${factor8.toFixed(1)} is possible with this camera (exposure time and ISO limits).` });
+  const fHi = hiFactor(p.seq);
+  add({ name: 'long exposure', ok: factor8 >= fHi * 0.95, hard: false, value: `×${factor8.toFixed(2)}`, need: `×${fHi}`,
+    message: factor8 >= fHi * 0.95 ? 'possible' : `Only ×${factor8.toFixed(1)} is possible with this camera (exposure time and ISO limits).` });
   add(fpsCheck(p, p.previewStartT, lastT(p)));
   add(locksCheck(p));
   pr.timing = Object.assign(pr.timing, {
@@ -1918,12 +1924,14 @@ async function probeSteps(p) {
 }
 
 // Only problems that make the run worthless stop it: the camera timing,
-// an exposure that is not really fixed, and (dim run only, which exists for
-// the dimmest levels) a dim step the camera cannot see.  Clipped bright steps
+// an exposure that is not really fixed, and (dim run only) the path 1 -> 2
+// reference step being too dim for the camera.  Clipped bright steps
 // and dim steps on the other runs are normal and covered by the analysis.
 function isFatalCheck(p, c) {
   if (c.name === 'frame rate' || c.name === 'steady brightness' || c.name === 'exposure follows') return true;
-  if (p.seq === 'mainlow' && c.name.startsWith('dim:')) return true;
+  // (the moon levels 1 and 2 are below what a phone camera can see; the
+  //  path 1 -> 2 reference is what the dim run must deliver)
+  if (p.seq === 'mainlow' && c.name.startsWith('dim:') && /path12/.test(c.name)) return true;
   return false;
 }
 
@@ -2114,12 +2122,12 @@ function finishPass(p, reason, warn) {
     aeTarget: p.aeTarget,
   };
   const probeFailed = p.probeState === 'failed';
-  const item = addResult(r, `${SEQ_INFO[p.seq].long} – ${PASS_TITLE[p.kind]}${probeFailed ? ' (setup check failed)' : ''}`, warn);
+  const item = addResult(r, `${SEQ_INFO[p.seq].long} – ${passTitle(p.seq, p.kind)}${probeFailed ? ' (setup check failed)' : ''}`, warn);
   // save right away, whatever happened: every recording can be useful
   if (item) { try { downloadItem(item); } catch (e) { console.warn('auto download failed', e); } }
   if (reason === 'complete' || reason === 'stopped by user') {
     if (p.aeResult && p.aeResult.ok && !probeFailed) doneKeys.add(p.seq + '-' + p.kind);
-    setStatus(`${passLabel(p.kind, p.n, p.of)} saved. Share or download it below.`, 'ok');
+    setStatus(`${passLabel(p.seq, p.kind, p.n, p.of)} saved. Share or download it below.`, 'ok');
     setDetail(warn || '');
   }
 }

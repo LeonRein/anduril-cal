@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111">
-<title>anduril-cal recorder v12</title>
-<link rel="stylesheet" href="style.css?v=12">
+<title>anduril-cal recorder v13</title>
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <header>
-  <h1>anduril-cal recorder <small>v12</small></h1>
+  <h1>anduril-cal recorder <small>v13</small></h1>
 </header>
 
 <main>
@@ -34,7 +34,7 @@
       <button class="seqBtn" data-seq="main">Main LED (bright)<small>light: 2C, twice; light 10–30 cm from the card</small></button>
       <button class="seqBtn" data-seq="mainlow">Main LED (dim)<small>light: 3C, twice; paper directly on the head</small></button>
     </div>
-    <p class="hint">Each button records two passes of the same sequence: first with 1× exposure, then with 8× exposure.
+    <p class="hint">Each button records two passes of the same sequence: first with 1× exposure, then with a long exposure (8×; 24× on the dim run).
       The first ~40 s of pass 1 are a setup check: right after it the app says (with a beep) whether to keep going
       or to stop the light and fix the setup.</p>
   </section>
@@ -74,9 +74,9 @@
         <button class="pass" data-seq="main" data-kind="1x">Main bright 1×</button>
         <button class="pass" data-seq="main" data-kind="8x">Main bright 8×</button>
         <button class="pass" data-seq="mainlow" data-kind="1x">Main dim 1×</button>
-        <button class="pass" data-seq="mainlow" data-kind="8x">Main dim 8×</button>
+        <button class="pass" data-seq="mainlow" data-kind="8x">Main dim 24×</button>
       </div>
-      <p class="hint">Light: Aux 1C, Main bright 2C, Main dim 3C. 1× passes run the setup check; 8× starts from this
+      <p class="hint">Light: Aux 1C, Main bright 2C, Main dim 3C. 1× passes run the setup check; long passes start from this
         session's 1× exposure if there is one.</p>
     </fieldset>
 
@@ -130,6 +130,6 @@
   </details>
 </main>
 
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
