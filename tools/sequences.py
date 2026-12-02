@@ -27,7 +27,7 @@ import sys
 
 # ---- limits (same values as cal-mode.c; checked here and again in the firmware) ----
 MAX_PATH3_DAC = 24            # path 3 only at 1.024 V and DAC <= 24 (ramp level 51 = 20)
-MAX_TICKS = 12 * 60 * 62      # firmware stops after this many ticks (CAL_MAX_TICKS)
+MAX_TICKS = 12 * 60 * 64      # firmware stops after this many ticks (CAL_MAX_TICKS)
 TICK_HZ_NOMINAL = 64          # RTC PIT: 32768 Hz / 512 (real rate is fitted from the sync)
 START_WAIT = 2 * 64           # firmware waits this long (all off) before step 0 (CAL_START_WAIT)
 
@@ -35,6 +35,9 @@ START_WAIT = 2 * 64           # firmware waits this long (all off) before step 0
 END, DARK, MAIN, AUX = 0, 1, 2, 3
 V10, V25 = 0, 1
 IMAX_CODE = {15: 0b00, 30: 0b01, 5: 0b10, 10: 0b11}   # GCR2.IMAX
+# highest aux LED current per color, in mA: what the stock firmware uses at most
+# (red CUR 15 at 30 mA, green CUR 4 at 30 mA, blue CUR 5 at 30 mA); same as cal-mode.c
+AUX_MAX_MA = (30, 8, 10)
 
 STEP = 19       # ticks per measurement step (~0.3 s)
 GAP = 32        # dark gap between blocks (~0.5 s)
@@ -90,6 +93,9 @@ def check_aux(imax, cur, pwm):
         raise ValueError(f"aux IMAX {imax} mA")
     if any(not 0 <= c <= 15 for c in cur) or any(not 0 <= p <= 255 for p in pwm):
         raise ValueError(f"aux CUR {cur} / PWM {pwm} out of range")
+    for color, c, limit in zip("rgb", cur, AUX_MAX_MA):
+        if imax * c > limit * 15:
+            raise ValueError(f"aux {color} {imax} mA x CUR {c}/15 is above {limit} mA")
 
 
 def green(seq, linear, imax, cur_g, pwm_g, tag, **kw):
@@ -111,10 +117,11 @@ def sync(seq, on, flashes, name):
 
 def build_aux():
     s = Seq("aux")
-    bright = lambda tag, ticks, **kw: green(s, True, 30, 15, 255, tag, ticks=ticks, **kw)
+    # brightest aux step: green 8 mA (30 mA range, CUR 4), like the stock firmware's maximum
+    bright = lambda tag, ticks, **kw: green(s, True, 30, 4, 255, tag, ticks=ticks, **kw)
 
     s.block = "preview"   # aim and check exposure: the brightest aux step
-    s.hold(10 * 64, green, s, True, 30, 15, 255, "preview")
+    s.hold(10 * 64, green, s, True, 30, 4, 255, "preview")
     sync(s, bright, 3, "sync-start")
 
     s.block = "ruler-pwm"   # linear PWM is the ruler for the camera curve
@@ -144,14 +151,16 @@ def build_aux():
     s.dark(GAP)
 
     # current range ratios: reference A = range k at PWM 255,
-    # candidates B = range k+1 around the nominal PWM, alternating
+    # candidates B = range k+1 around the nominal PWM, alternating;
+    # green CUR 4 keeps the current within the stock maximum (the ratio of the
+    # ranges does not depend on CUR)
     for lo, hi, q_from, q_to in [(5, 10, 115, 140), (10, 15, 155, 185),
                                  (15, 30, 115, 140), (5, 30, 36, 50)]:
         s.block = f"range-{lo}-{hi}"
         for q in range(q_from, q_to + 1):
-            green(s, True, lo, 15, 255, "ref", ref=f"{lo}mA")
-            green(s, True, hi, 15, q, "cand", q=q)
-        green(s, True, lo, 15, 255, "ref", ref=f"{lo}mA")
+            green(s, True, lo, 4, 255, "ref", ref=f"{lo}mA")
+            green(s, True, hi, 4, q, "cand", q=q)
+        green(s, True, lo, 4, 255, "ref", ref=f"{lo}mA")
         s.dark(GAP)
 
     sync(s, bright, 2, "sync-end")
@@ -173,7 +182,12 @@ def read_ramp(anduril):
             body.append(re.sub(r"//.*", "", lines[i]).replace("\\", " "))
         return [v.strip() for v in " ".join(body).split(",") if v.strip()]
     dac = [int(v) for v in table("PWM1_LEVELS")]
-    vref = [V25 if v == "V25" else V10 for v in table("PWM2_LEVELS")]
+    vrefs = {"V10": V10, "V25": V25}
+    tokens = table("PWM2_LEVELS")
+    unknown = sorted(set(tokens) - set(vrefs))
+    if unknown:
+        raise ValueError(f"unknown Vref in PWM2_LEVELS: {unknown}")
+    vref = [vrefs[v] for v in tokens]
     p2 = int(re.search(r"LED_PATH2_PIN_LEVEL_MIN\s+(\d+)", text).group(1))
     p3 = int(re.search(r"LED_PATH3_PIN_LEVEL_MIN\s+(\d+)", text).group(1))
     ramp = {}

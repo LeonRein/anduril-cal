@@ -38,11 +38,11 @@ function click(b, n = 1, holdLast = 0) {
 
 const isCal = (st) => typeof st === 'string' && st.startsWith('cal_');
 
-// watch every I/O write: record anything above the limits, or the FET in cal mode
+// watch every I/O write, in every state (this build has no way to the FET or
+// the normal ramp): record anything above the limits, or the FET
 function watch(b) {
   const w = { violations: [], maxUnits: 0, fetInCal: 0 };
   b.mcu.on('io', () => {
-    if (!isCal(b.stateName())) return;
     const m = b.mainInfo;  // updated by the board's own io listener first
     if (m.fet) w.fetInCal++;
     if (m.enabled && m.path && m.dac) {
@@ -81,19 +81,24 @@ function auxPwm(b) {
   return [b.aw.reg[0x34 + LED.r], b.aw.reg[0x34 + LED.g], b.aw.reg[0x34 + LED.b]];
 }
 
+// aux LEDs dark: no current (the chip may be in standby with old PWM values)
+function auxIsOff(b) {
+  return b.aw.currents(b.time).every((mA) => mA < 1e-6);
+}
+
 // compare the outputs with what a timeline step says
 function checkStep(b, st) {
   const m = b.mainInfo, reg = b.aw.reg;
   const where = `step ${st.index} (${st.block}/${st.tag})`;
-  if (st.kind === DARK) {
+  if (st.kind === DARK || (st.kind === AUX && st.pwm.every((x) => x === 0))) {
     assert.ok(mainIsOff(b), `${where}: main LED should be off`);
-    assert.deepEqual(auxPwm(b), [0, 0, 0], `${where}: aux should be off`);
+    assert.ok(auxIsOff(b), `${where}: aux should be off`);
   } else if (st.kind === MAIN) {
     assert.ok(m.enabled && !m.fet, `${where}: buck on, FET off`);
     assert.equal(m.path, st.path, `${where}: path`);
     assert.equal(m.dac, st.dac, `${where}: DAC`);
     assert.equal(m.vref, st.vref ? 2500 : 1024, `${where}: vref`);
-    assert.deepEqual(auxPwm(b), [0, 0, 0], `${where}: aux should be off`);
+    assert.ok(auxIsOff(b), `${where}: aux should be off`);
   } else if (st.kind === AUX) {
     assert.ok(mainIsOff(b), `${where}: main LED should be off`);
     assert.equal(reg[0x04] & 3, IMAX_CODE[st.imax], `${where}: IMAX`);
@@ -155,6 +160,7 @@ test('every other click count and every hold leaves the light dark', () => {
       assert.equal(b.stateName(), 'off_state', `${n}${hold ? 'H' : 'C'}`);
       assert.equal(mainOn, 0, `main LED came on after ${n}${hold ? 'H' : 'C'}`);
       assert.equal(b.readVar('actual_level'), 0);
+      assert.ok(auxIsOff(b), `aux came on after ${n}${hold ? 'H' : 'C'}`);
     }
   }
 });
@@ -210,6 +216,7 @@ for (const which of ['aux', 'main']) {
       const dt = b.time - t0;
       assert.ok(dt <= 0.1, `left the run ${(dt * 1000).toFixed(0)} ms after the press`);
       assert.ok(mainIsOff(b), 'main LED off');
+      assert.ok(auxIsOff(b), 'aux off');
       b.run(0.1);
       b.setButton(false);
       b.run(1.5);
@@ -230,6 +237,8 @@ for (const which of ['aux', 'main']) {
       assert.ok(t < 20, 'stopped');
       assert.ok(t <= 10, `stopped ${t.toFixed(2)} s after the temperature rise`);
       assert.ok(mainIsOff(b));
+      b.run(4);  // after the error blinks
+      assert.ok(auxIsOff(b), 'aux off after the error blinks');
       waitOff(b);
     });
 
@@ -269,4 +278,49 @@ test('does not start when warm (40 C)', () => {
   assert.notEqual(b.stateName(), 'cal_run_state');
   assert.equal(w.maxUnits, 0, 'main LED never turned on');
   waitOff(b);
+});
+
+// Anduril reads the MCU temperature about 2 C low (it subtracts 275 instead of
+// 273, and truncates), so the 40 C start limit trips at about 42 C
+test('starts when cool (38 C), refuses when warm (43 C)', () => {
+  for (const [temp, starts] of [[38, true], [43, false]]) {
+    const b = boot({ temperature: temp });
+    click(b, 1);
+    b.run(3.5);
+    assert.equal(b.stateName() === 'cal_run_state', starts, `${temp} C`);
+  }
+});
+
+test('holding the button at power-on does not do a factory reset (no ramp, no FET)', () => {
+  const b = new Lume10(FW, { battery: 4.0, temperature: 25 });
+  const w = watch(b);
+  b.setButton(true);
+  b.run(6);
+  b.setButton(false);
+  b.run(4);
+  assert.equal(w.fetInCal, 0, 'FET never on');
+  assert.deepEqual(w.violations, []);
+  // only the power-on blink, at a low level
+  assert.ok(w.maxUnits < MAX_UNITS / 4, `max output ${w.maxUnits.toFixed(0)} units`);
+  waitOff(b);
+  assert.ok(mainIsOff(b) && auxIsOff(b));
+});
+
+test('settings saved by other firmware are ignored (no autolock, aux stays off)', () => {
+  // EEPROM with the Anduril marker and every setting byte non-zero
+  // (would mean e.g. autolock after 1 minute, aux on in Off mode)
+  const eeprom = new Uint8Array(256).fill(0x01);
+  eeprom[0] = 0xa5;
+  const b = new Lume10(FW, { battery: 4.0, temperature: 25, eeprom });
+  const w = watch(b);
+  b.run(6);
+  b.run(150);  // well past any autolock time
+  assert.equal(b.stateName(), 'off_state');
+  assert.ok(auxIsOff(b), 'aux off in Off mode');
+  click(b, 4); b.run(1.5);  // would unlock / lock
+  click(b, 3); b.run(1.5);
+  assert.equal(b.stateName(), 'off_state');
+  assert.equal(w.fetInCal, 0);
+  assert.ok(mainIsOff(b));
+  startRun(b, 'aux');
 });

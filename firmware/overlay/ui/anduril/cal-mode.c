@@ -31,6 +31,17 @@
 // main LED: path 3 only with the 1.024 V reference and DAC <= this
 // (ramp level 51 is path 3, DAC 20 at 1.024 V)
 #define CAL_MAX_PATH3_DAC   24
+// the RTC PIT ticks at 64 Hz (32768 Hz / 512); TICKS_PER_SECOND says 62
+#define CAL_TICK_HZ         64
+// aux LED current limits per color (mA): the most the stock firmware uses
+// (red CUR 15 at 30 mA, green CUR 4 at 30 mA, blue CUR 5 at 30 mA)
+#define CAL_AUX_MAX_MA_R    30
+#define CAL_AUX_MAX_MA_G    8
+#define CAL_AUX_MAX_MA_B    10
+// temperatures are Anduril's MCU reading, which is about 2 C low in the
+// emulator (it subtracts 275 instead of 273, and truncates); on a real chip
+// it is also only good to a few degrees.  The LEDs and driver tolerate far
+// more, so these limits are about keeping the light comfortable.
 // stop when the MCU temperature reaches this (the light's limit is 50 C)
 #define CAL_MAX_TEMP_C      45
 // don't start above this temperature
@@ -42,9 +53,9 @@
 // temperature and voltage readings are fresh (in Off mode, while asleep,
 // Anduril measures only the voltage; the temperature is measured about
 // once per second while awake)
-#define CAL_START_WAIT      (2 * 64)  // ticks (RTC PIT at 64 Hz)
+#define CAL_START_WAIT      (2 * CAL_TICK_HZ)
 // stop after 12 minutes, whatever happens
-#define CAL_MAX_TICKS       (12U * 60U * TICKS_PER_SECOND)
+#define CAL_MAX_TICKS       (12U * 60U * CAL_TICK_HZ)
 
 ///// step format (8 bytes), see tools/sequences.py /////
 #define CAL_END    0  // end of sequence
@@ -64,6 +75,7 @@ static uint16_t cal_ticks_total; // ticks since the start of the run
 static uint8_t  cal_main_on;     // main LED driver currently enabled
 static uint8_t  cal_stopping;    // a state change is pending: do nothing more
 static uint8_t  cal_started;     // 0 while waiting for fresh ADC readings
+static uint8_t  cal_aux_lit;     // aux may be on (any PWM > 0 written)
 
 
 ///// outputs /////
@@ -110,9 +122,15 @@ static uint8_t cal_main_raw(uint8_t path, uint8_t vref25, uint16_t dac) {
 // aw2016 LED index for each color (hwdef AW_*_CH)
 static const uint8_t cal_aw_led[3] = { AW_R_CH, AW_G_CH, AW_B_CH };
 
+// IMAX code (GCR2 bits 1:0) -> mA
+static const uint8_t cal_imax_ma[4] = { 15, 30, 5, 10 };
+static const uint16_t cal_aux_max15[3] = {  // limit in mA x 15 (CUR is n/15)
+    CAL_AUX_MAX_MA_R * 15, CAL_AUX_MAX_MA_G * 15, CAL_AUX_MAX_MA_B * 15 };
+
 static void cal_aux_off() {
     // reset the chip and the driver's state, chip ends in standby
     aw2016_init();
+    cal_aux_lit = 0;
 }
 
 static uint8_t cal_aux_raw(uint8_t mode, uint8_t cur_rg, uint8_t cur_b,
@@ -121,6 +139,14 @@ static uint8_t cal_aux_raw(uint8_t mode, uint8_t cur_rg, uint8_t cur_b,
     if (cur_b > 15) return 0;
     uint8_t cur[3] = { cur_rg >> 4, cur_rg & 0x0f, cur_b };
     uint8_t pwm[3] = { pwm_r, pwm_g, pwm_b };
+    uint8_t imax = cal_imax_ma[mode & 0x03];
+    for (uint8_t i = 0; i < 3; i ++)
+        if ((uint16_t)imax * cur[i] > cal_aux_max15[i]) return 0;
+
+    // already dark and staying dark: no I2C traffic at all
+    // (so nothing on the bus can hold up the main loop while the main LED
+    //  is on: main LED steps only ask for dark aux)
+    if (! (pwm_r | pwm_g | pwm_b) && ! cal_aux_lit) return 1;
 
     aw2016_write_reg(0x01, 0x01);  // GCR1: CHIPEN (standby -> active)
     for (uint8_t i = 0; i < 3; i ++)  // PWM 0 while reconfiguring
@@ -132,6 +158,7 @@ static uint8_t cal_aux_raw(uint8_t mode, uint8_t cur_rg, uint8_t cur_b,
     aw2016_write_reg(0x30, (mode & 0x80) ? 0x0f : 0x07);
     for (uint8_t i = 0; i < 3; i ++)
         aw2016_write_reg(0x34 + cal_aw_led[i], pwm[i]);
+    cal_aux_lit = (pwm_r | pwm_g | pwm_b) ? 1 : 0;
     return 1;
 }
 
@@ -269,7 +296,7 @@ uint8_t cal_run_state(Event event, uint16_t arg) {
 // Before going to Off, wait until a click sequence that is still going on
 // (like the press which stopped the run) has finished.  Otherwise Off mode
 // would get its release / click-complete events and turn the light on.
-#define CAL_WAIT_CLICK_MAX  (10 * TICKS_PER_SECOND)
+#define CAL_WAIT_CLICK_MAX  (10 * CAL_TICK_HZ)
 
 uint8_t cal_error_state(Event event, uint16_t arg) {
     static uint8_t blinks, ticks, wait_click;
@@ -300,6 +327,7 @@ uint8_t cal_error_state(Event event, uint16_t arg) {
         else if (event & B_PRESS) {
             // a press skips the blinks; leave once the clicks are done
             wait_click = 1;
+            wait_ticks = 0;
             if (blinks) {
                 blinks = 0;
                 cal_all_off();
@@ -310,9 +338,9 @@ uint8_t cal_error_state(Event event, uint16_t arg) {
     else if (event == EV_tick) {
         go_to_standby = 0;
         // 0.25 s on, 0.25 s off per blink, at 5 mA red
-        uint8_t phase = ticks / (TICKS_PER_SECOND / 4);
+        uint8_t phase = ticks / (CAL_TICK_HZ / 4);
         if (phase < 2 * blinks) {
-            if (! (ticks % (TICKS_PER_SECOND / 4))) {
+            if (! (ticks % (CAL_TICK_HZ / 4))) {
                 if (phase & 1) cal_aux_raw(0, 0, 0, 0, 0, 0);
                 else cal_aux_raw(0x80 | 0b10, 0x40, 0, 255, 0, 0);
             }

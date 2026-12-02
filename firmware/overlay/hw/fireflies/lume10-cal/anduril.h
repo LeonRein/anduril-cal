@@ -15,3 +15,11 @@
 #define RGB_LED_OFF_DEFAULT  auxrgb_cfg_byte(aux_off_e, aux_rgb_voltage_e)
 #undef DEFAULT_POST_OFF_VOLTAGE_SECONDS
 #define DEFAULT_POST_OFF_VOLTAGE_SECONDS  0
+
+// no way into the normal UI or to the FET:
+// - factory reset (button held at boot) ramps up to turbo
+#undef USE_FACTORY_RESET
+#undef USE_SOFT_FACTORY_RESET
+// - autolock would switch Off to Lockout, whose own buttons work
+#undef USE_AUTOLOCK
+// (saved settings are not loaded either, see cal-mode-hooks.patch)

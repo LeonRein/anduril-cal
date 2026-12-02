@@ -1,5 +1,5 @@
 diff --git a/ui/anduril/anduril.c b/ui/anduril/anduril.c
-index 97e087b..e55777d 100644
+index 97e087b..14a7914 100644
 --- a/ui/anduril/anduril.c
 +++ b/ui/anduril/anduril.c
 @@ -154,6 +154,10 @@
@@ -25,6 +25,19 @@ index 97e087b..e55777d 100644
  
  // runs one time at boot, when power is connected
  void setup() {
+@@ -259,7 +268,12 @@ void setup() {
+             factory_reset();
+         #endif
+ 
++        #ifndef USE_CAL_MODE
+         load_config();
++        #else
++        // calibration firmware: always the built-in settings, never ones
++        // saved by other firmware in the EEPROM
++        #endif
+ 
+         #ifdef USE_AUXRGB_RAMPED_CHANNELS
+         // start the aux channel group at its default brightness
 diff --git a/ui/anduril/off-mode.c b/ui/anduril/off-mode.c
 index ae893c6..a76cd51 100644
 --- a/ui/anduril/off-mode.c
