@@ -28,17 +28,19 @@ No EEPROM image: the calibration firmware never loads saved settings.
 
 ## Runs
 
-Each pass in the app: tap the pass button, wait for "press 1C / 2C", then click the light.
+Two runs, each with two passes. The light plays the same sequence in both passes; only the
+camera exposure differs (1× and 8×), so the analysis gets both the bright and the dim steps.
+
+1. In the app tap **Aux LEDs**, wait for "press 1C", click `1C` on the light.
+   Pass 1 of 2 (1× exposure) runs about 3.5 min. Then the app says "Pass 2 of 2 (8× exposure):
+   press 1C again": click `1C` once more.
+2. Tap **Main LED**, same with `2C` (about 4 min per pass). Move the light back first if the spot
+   is very bright.
+
 The app locks focus and white balance, waits for the light's 10 s preview, sets the exposure itself,
-records, and stops on its own (aux about 3.5 min, main about 4 min). Then share the recording to the
-laptop (e.g. to yourself by mail / Drive) into `~/checkout/anduril-cal/data/`.
-
-1. Aux – pass 1 (short), light: `1C`
-2. Aux – pass 2 (long), light: `1C`
-3. Main – pass 1 (short), light: `2C` (move the light back so the spot is not too bright)
-4. Main – pass 2 (long), light: `2C`
-
-Between passes nothing in the setup may move (the app compares passes of the same sequence).
+records, and stops on its own. Share the recordings to the laptop (e.g. to yourself by mail /
+Drive) into `~/checkout/anduril-cal/data/`. Nothing in the setup may move between the two passes
+of a run. Single passes can be repeated under "Advanced".
 
 ## The light during a run
 
@@ -51,7 +53,7 @@ Between passes nothing in the setup may move (the app compares passes of the sam
 
 ```bash
 cd ~/checkout/anduril-cal
-# the two aux recordings (short and long pass), then the two main recordings
+# the two aux recordings (1× and 8× exposure), then the two main recordings
 uv run analysis/run.py data/<aux pass 1> data/<aux pass 2> --sequence sequences/aux.json --out results/
 uv run analysis/run.py data/<main pass 1> data/<main pass 2> --sequence sequences/main.json --out results/
 ```
