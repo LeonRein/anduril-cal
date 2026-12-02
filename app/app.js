@@ -3,7 +3,7 @@
 // anduril-cal recorder v5: guided passes with automatic camera setup and our own
 // exposure control; mean brightness of a region per frame.
 
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -687,7 +687,10 @@ function planExposure(X, pwm, round = 'nearest') {
   return { exposureTime: t, iso, X: t * iso };
 }
 
-function currentExposure(req) {
+function currentExposure(req, trustReported = true) {
+  // some browsers (e.g. Brave) don't report the real camera settings
+  if (!trustReported) return { exposureTime: req.exposureTime, iso: isoControllable() ? req.iso : undefined,
+    X: req.exposureTime * ((isoControllable() && req.iso) || 1) };
   const s = track.getSettings();
   const t = s.exposureTime !== undefined ? s.exposureTime : req.exposureTime;
   const iso = isoControllable() ? (s.iso !== undefined ? s.iso : req.iso) : undefined;
@@ -700,11 +703,17 @@ async function applyExposure(p, pl) {
   const rep = await applySettings(c);
   const s = track.getSettings();
   if (s.exposureMode !== undefined && s.exposureMode !== 'manual') {
-    throw new PassError('The camera refused manual exposure (' + (rep.join('; ') || 'mode stayed ' + s.exposureMode) +
-      '). Automatic measurement is not possible on this phone/browser.');
+    // Some browsers (Brave reports "none") don't report the camera settings
+    // truthfully. Don't give up: whether the exposure really follows is
+    // checked by the image brightness during the auto exposure.
+    if (!p.modeUnconfirmed) {
+      p.modeUnconfirmed = true;
+      p.notes.push(`camera reports exposureMode "${s.exposureMode}" after asking for manual; ` +
+        'checking by image brightness instead (use Chrome if this fails)');
+    }
   }
-  p.exp = currentExposure(pl);
-  if (rep.length) p.notes.push('exposure: ' + rep.join('; '));
+  p.exp = currentExposure(pl, !p.modeUnconfirmed);
+  if (rep.length && !p.modeUnconfirmed) p.notes.push('exposure: ' + rep.join('; '));
   return p.exp;
 }
 
@@ -753,11 +762,24 @@ async function autoExpose(p, deadlineWall) {
   const LT = srgbToLinear(AE_TARGET);
   let Xsat = Infinity;
   let best = null;
+  let prev = null;
   for (;;) {
     check(p);
     const m = await measureStable(p);
     const cur = p.exp;
     logAe(p, 'ae', cur, m);
+    // does the image follow the exposure at all? (catches browsers that accept
+    // manual exposure but ignore it)
+    if (prev && m.sat <= SAT_LIMIT && prev.m.sat <= SAT_LIMIT && m.mean > 8 && m.mean < 240 &&
+        prev.m.mean > 8 && prev.m.mean < 240) {
+      const kx = cur.X / prev.exp.X;
+      const km = srgbToLinear(m.mean) / srgbToLinear(prev.m.mean);
+      if (Math.abs(Math.log(kx)) > Math.log(1.5) && Math.abs(Math.log(km)) < Math.log(1.1)) {
+        throw new PassError('The camera does not follow the manual exposure (the image stays as bright ' +
+          'when the exposure changes ×' + kx.toFixed(1) + '). Please open the page in Chrome.');
+      }
+    }
+    prev = { exp: cur, m };
     if (p.seq === 'main' && m.sat <= SAT_LIMIT) p.channel = m.channel;  // clipped channels say nothing
     setDetail(`Adjusting exposure: ${formatValue('exposureTime', cur.exposureTime)}` +
       `${cur.iso !== undefined ? ', ISO ' + Math.round(cur.iso) : ''} → mean ${m.mean.toFixed(0)}, sat ${(m.sat * 100).toFixed(2)} %`);
