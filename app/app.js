@@ -4,7 +4,7 @@
 // exposure control; mean brightness of a region per frame. Every run starts with a
 // probe section (bright and dim test steps) that the app checks live in pass 1.
 
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -202,11 +202,9 @@ let lastFrameWall = 0;
 function isBrave() {
   return !!navigator.brave;
 }
-const BRAVE_TEXT = 'Brave hides camera settings – please use Chrome.';
 
 function showBrowserWarning(extra) {
   const msgs = [];
-  if (isBrave()) msgs.push(BRAVE_TEXT);
   if (extra) msgs.push(extra);
   $('browserWarn').textContent = msgs.join(' ');
   $('browserWarn').hidden = !msgs.length;
@@ -856,7 +854,7 @@ async function applyExposure(p, pl) {
     if (!p.modeUnconfirmed) {
       p.modeUnconfirmed = true;
       p.notes.push(`camera reports exposureMode "${s.exposureMode}" after asking for manual; ` +
-        'checking by image brightness instead (use Chrome if this fails)');
+        'checking by image brightness instead');
     }
   }
   p.exp = currentExposure(pl, !p.modeUnconfirmed);
@@ -924,7 +922,7 @@ async function autoExpose(p, deadlineWall) {
       const km = srgbToLinear(m.mean) / srgbToLinear(prev.m.mean);
       if (Math.abs(Math.log(kx)) > Math.log(1.5) && Math.abs(Math.log(km)) < Math.log(1.1)) {
         throw new PassError('The camera does not follow the manual exposure (the image stays as bright ' +
-          'when the exposure changes ×' + kx.toFixed(1) + '). Please open the page in Chrome.');
+          'when the exposure changes ×' + kx.toFixed(1) + '). Try another browser.');
       }
     }
     prev = { exp: cur, m };
@@ -1108,9 +1106,10 @@ async function runPass(seq, kind, opts) {
       X0 = s.exposureTime || framePeriodUnits();
     }
     await applyExposure(p, planExposure(X0, info.pwm));
-    // browser check before arming (warn only: what counts is how the image behaves)
-    showBrowserWarning(browserProblems(p).filter((t) => !/Brave/.test(t)).map((t) => 'This browser ' + t + '.').join(' ') +
-      (browserProblems(p).length && !isBrave() ? ' Please use Chrome.' : ''));
+    // no browser warning before arming: Chrome and Brave on the Pixel both
+    // report exposure mode "none" and reject the focus lock, and still work;
+    // the setup check (probe) tests how the image really behaves
+    showBrowserWarning('');
     let base = await measureBaseline(p);
     // too bright while dark (lit room, or the light is already on): shorten
     for (let i = 0; i < 4 && base.mean > 120; i++) {
@@ -1561,7 +1560,6 @@ function driftOf(fr, key, dark) {
 // what the browser does not do as asked (warnings; the image behaviour decides)
 function browserProblems(p) {
   const out = [];
-  if (isBrave()) out.push('is Brave, which hides camera settings');
   if (p.modeUnconfirmed) out.push(`reports exposure mode "${p.reportedExposureMode}" instead of "manual"`);
   const lk = p.lockNotes;
   if (lk && lk.asked) {
@@ -1670,7 +1668,7 @@ function locksCheck(p) {
     name: 'camera locks', ok: !probs.length, hard: false,
     value: probs.length ? probs.join('; ') : 'exposure, focus and white balance locked',
     need: 'manual exposure, focus and white balance reported by the camera',
-    message: probs.length ? `Use Chrome: this browser ${probs.join(', ')}.` : 'locked',
+    message: probs.length ? `The camera ${probs.join(', ')} (only a note: the image checks decide).` : 'locked',
   };
 }
 
@@ -1817,7 +1815,7 @@ async function probeSteps(p) {
           value: `${((ratio - 1) * 100).toFixed(2)} % on "${st.label}"`, need: `within ±${PROBE_RETURN_TOL * 100} %`,
           message: Math.abs(ratio - 1) <= PROBE_RETURN_TOL ? 'same level as before the 8× steps'
             : `After switching back from 8×, "${st.label}" is ${((ratio - 1) * 100).toFixed(1)} % off. ` +
-              'The camera does not return to the same exposure: use Chrome, and keep everything still.' });
+              'The camera does not return to the same exposure: keep everything still.' });
       } else if (brightLin[st.label] === undefined) {
         brightLin[st.label] = lin;
       }
@@ -1867,7 +1865,7 @@ async function probeSteps(p) {
     add({ name: 'steady brightness', ok, value: `${(worst.drift * 100).toFixed(2)} % on "${worst.label}"`,
       need: `within ±${PROBE_DRIFT_MAX * 100} % during a constant step`,
       message: ok ? 'steady' : `The brightness changed by ${(worst.drift * 100).toFixed(1)} % during a constant step. ` +
-        (probs.length ? `The camera is not really locked (this browser ${probs.join(', ')}): use Chrome.`
+        (probs.length ? `The camera is not really locked (the camera ${probs.join(', ')}).`
           : 'Something moves or the camera still adjusts itself: put phone and light on a stand and don\'t touch them.') });
   }
   const q = pr.quarter;
@@ -1889,7 +1887,7 @@ async function probeSteps(p) {
     const ok = fol > 0.4 && fol < 2.5;
     add({ name: 'exposure follows', ok, value: folText, need: 'image brightness follows the exposure',
       message: ok ? 'the image follows the exposure' : `The image does not follow the exposure (${folText}). ` +
-        'This browser does not really control the camera: use Chrome.' });
+        'The browser does not really control the camera exposure.' });
   }
   if (!repeatChecked) {
     // no repeated bright step: check what the camera reports, and the dark level
@@ -1909,7 +1907,7 @@ async function probeSteps(p) {
     }
     add({ name: 'back to 1×', ok, hard: false, value: val, need: 'the same exposure as before the 8× steps',
       message: ok ? 'same settings as before (no repeated bright step in this sequence to compare levels)'
-        : 'The camera reports a different exposure after switching back from 8×: use Chrome.' });
+        : 'The camera reports a different exposure after switching back from 8×.' });
   }
   add({ name: '8× exposure', ok: factor8 >= FACTOR_8X * 0.95, hard: false, value: `×${factor8.toFixed(2)}`, need: '×8',
     message: factor8 >= FACTOR_8X * 0.95 ? 'possible' : `Only ×${factor8.toFixed(1)} is possible with this camera (exposure time and ISO limits).` });
