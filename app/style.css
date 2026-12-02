@@ -55,10 +55,44 @@ button.stop {
 }
 [hidden] { display: none !important; }
 
-#passes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+#browserWarn {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  color: var(--warn);
+  font-weight: 600;
+}
+#probeBox {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+#probeHead { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.25; }
+#probeSub { margin: 6px 0 0; font-size: 16px; }
+#probeSub:empty { display: none; }
+#probeBox.running { border-color: var(--ready); }
+#probeBox.running #probeHead { color: var(--ready); }
+#probeBox.ok { border-color: var(--ok); background: #14261a; }
+#probeBox.ok #probeHead { color: var(--ok); }
+#probeBox.ok.warn #probeSub { color: var(--ready); }
+#probeBox.fail { border-color: var(--warn); background: #2e1512; }
+#probeBox.fail #probeHead { color: var(--warn); font-size: 26px; }
+#probeList { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+#probeList:empty { display: none; }
+#probeList li { margin: 2px 0; }
+#probeList li b { display: inline-block; min-width: 3.2em; }
+#probeList li.ok b { color: var(--ok); }
+#probeList li.warn b { color: var(--ready); }
+#probeList li.fail { color: var(--fg); }
+#probeList li.fail b { color: var(--warn); }
+
+#passes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 button.seqBtn {
   min-height: 88px;
-  font-size: 20px;
+  padding: 6px;
+  font-size: 18px;
   font-weight: 600;
   border-radius: 8px;
   background: #23324a;

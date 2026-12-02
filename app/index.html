@@ -4,17 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111">
-<title>anduril-cal recorder</title>
-<link rel="stylesheet" href="style.css?v=7">
+<title>anduril-cal recorder v8</title>
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <header>
-  <h1>anduril-cal recorder <small>v7</small></h1>
+  <h1>anduril-cal recorder <small>v8</small></h1>
 </header>
 
 <main>
   <section id="guide">
     <div id="statusBox">
+      <p id="browserWarn" hidden></p>
+      <div id="probeBox" hidden>
+        <p id="probeHead"></p>
+        <p id="probeSub"></p>
+        <ul id="probeList"></ul>
+      </div>
       <p id="passLine" hidden></p>
       <p id="status">Loading…</p>
       <p id="expLine"></p>
@@ -25,9 +31,12 @@
 
     <div id="passes">
       <button class="seqBtn" data-seq="aux">Aux LEDs<small>light: 1C, twice</small></button>
-      <button class="seqBtn" data-seq="main">Main LED<small>light: 2C, twice</small></button>
+      <button class="seqBtn" data-seq="main">Main LED (bright)<small>light: 2C, twice</small></button>
+      <button class="seqBtn" data-seq="mainlow">Main LED (dim)<small>light: 3C, twice; paper diffuser on the head</small></button>
     </div>
-    <p class="hint">Each button records two passes of the same sequence: first with 1× exposure, then with 8× exposure.</p>
+    <p class="hint">Each button records two passes of the same sequence: first with 1× exposure, then with 8× exposure.
+      The first ~40 s of pass 1 are a setup check: right after it the app says (with a beep) whether to keep going
+      or to stop the light and fix the setup.</p>
   </section>
 
   <section id="view">
@@ -62,10 +71,13 @@
       <div class="row">
         <button class="pass" data-seq="aux" data-kind="1x">Aux 1×</button>
         <button class="pass" data-seq="aux" data-kind="8x">Aux 8×</button>
-        <button class="pass" data-seq="main" data-kind="1x">Main 1×</button>
-        <button class="pass" data-seq="main" data-kind="8x">Main 8×</button>
+        <button class="pass" data-seq="main" data-kind="1x">Main bright 1×</button>
+        <button class="pass" data-seq="main" data-kind="8x">Main bright 8×</button>
+        <button class="pass" data-seq="mainlow" data-kind="1x">Main dim 1×</button>
+        <button class="pass" data-seq="mainlow" data-kind="8x">Main dim 8×</button>
       </div>
-      <p class="hint">8× starts from this session's 1× exposure if there is one.</p>
+      <p class="hint">Light: Aux 1C, Main bright 2C, Main dim 3C. 1× passes run the setup check; 8× starts from this
+        session's 1× exposure if there is one.</p>
     </fieldset>
 
     <fieldset id="camRow">
@@ -118,6 +130,6 @@
   </details>
 </main>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
