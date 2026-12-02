@@ -13,7 +13,7 @@ with a model fitted on the measured range (see expmodel.py).
 import numpy as np
 
 from .expmodel import fit_models
-from .measure import estimate, fit_gain_offset
+from .measure import estimate, fit_gain_offset, ramp_fit_ratios
 
 KEEP_FACTOR = 3.0
 
@@ -210,7 +210,7 @@ def merge_main(analyses, labels):
     out = {}
     for name in ("path23", "path12"):
         per = []
-        for j, row in enumerate(R[0][name]["per_dac"]):
+        for j, row in enumerate(R[0].get(name, {}).get("per_dac", [])):
             rows = [r[name]["per_dac"][j] for r in R]
             per.append(dict(d=row["d"], a_match=combine([x["a_match"] for x in rows], labels),
                             L_ref=combine([x["L_ref"] for x in rows], labels),
@@ -226,28 +226,82 @@ def merge_main(analyses, labels):
     ramp = []
     for j, row in enumerate(R[0]["ramp"]):
         rows = [r["ramp"][j] for r in R]
-        m = dict(level=row["level"], path=row["path"], vref=row["vref"], dac=row["dac"])
+        m = dict(level=row["level"], path=row["path"], vref=row["vref"], dac=row["dac"],
+                 saturated={lab: x["sat"] for lab, x in zip(labels, rows) if (x.get("sat") or 0) > 0.001})
         if "ratio_to_previous" in row:
             m["ratio_to_previous"] = combine([x["ratio_to_previous"] for x in rows], labels)
         if "ratio_nominal" in row:
             m["ratio_nominal"] = row["ratio_nominal"]
         ramp.append(m)
-    # relative brightness of every level (product of the merged ratios), level 1 = 1
-    rel, srel = 1.0, 0.0
+    # ratios predicted by the merged power path comparison fits (where the step crosses a path or
+    # stays on path 3); used where the direct ratio is invalid
+    ramp_fit_ratios(ramp, {k: out[k]["fit"] for k in ("path12", "path23")})
     for m in ramp:
-        r = m.get("ratio_to_previous")
-        if r is None:
-            m["relative"] = estimate(1.0, 0.0)
-            continue
-        if not r["valid"] or rel is None:
-            rel = None
-            m["relative"] = estimate(np.nan, np.nan, False)
+        best_ratio(m)
+    relative_levels(ramp)
+    out["ramp"] = ramp
+    return out
+
+
+def best_ratio(m):
+    """m['ratio']: the direct ratio to the previous level if valid, else the one from the comparison
+    fit; m['ratio_source'] says which. With both: m['fit_vs_direct_z']."""
+    d, f = m.get("ratio_to_previous"), m.get("ratio_from_fit")
+    if d and d.get("valid"):
+        m["ratio"], m["ratio_source"] = d, "direct"
+    elif f and f.get("valid"):
+        m["ratio"], m["ratio_source"] = f, f"{f['fit']} fit"
+    if d and d.get("valid") and f and f.get("valid"):
+        m["fit_vs_direct_z"] = float((f["value"] - d["value"]) / np.hypot(f["sigma"], d["sigma"]))
+    return m
+
+
+def relative_levels(ramp, key="ratio"):
+    """relative brightness of every level (product of the ratios) relative to the first level, or,
+    after a level without a valid ratio, relative to that level (m['relative']['to'])"""
+    rel, srel, anchor = 1.0, 0.0, None
+    for k, m in enumerate(ramp):
+        r = m.get(key)
+        if k == 0 or r is None or not r["valid"]:
+            rel, srel, anchor = 1.0, 0.0, m["level"]
+            m["relative"] = estimate(1.0, 0.0, to=anchor)
             continue
         srel = np.hypot(srel, r["sigma"] / r["value"])
         rel *= r["value"]
-        m["relative"] = estimate(rel, rel * srel)
-    out["ramp"] = ramp
-    return out
+        m["relative"] = estimate(rel, rel * srel, to=anchor)
+    return ramp
+
+
+def combine_ramps(parts):
+    """one ramp table from several main LED sequences (mainlow: levels 1-12 through the diffuser,
+    main: levels 6-53; older main sequences: 1-53). parts: {name: merged results}. Per level the
+    ratio to the previous level from every sequence that has both levels (direct, or from the
+    comparison fit where the direct one is invalid), combined with inverse-variance weights; where
+    several sequences have the level, their agreement (z) is reported."""
+    levels = {}
+    for name, m in parts.items():
+        for r in m.get("ramp", []):
+            e = levels.setdefault(r["level"], dict(level=r["level"], path=r["path"], vref=r["vref"],
+                                                   dac=r["dac"], sources={}))
+            if r.get("ratio") and r["ratio"]["valid"]:
+                e["sources"][name] = dict(r["ratio"], source=r.get("ratio_source"))
+            if "ratio_nominal" in r:
+                e["ratio_nominal"] = r["ratio_nominal"]
+    rows = [levels[k] for k in sorted(levels)]
+    for e in rows:
+        src = e["sources"]
+        e["ratio"] = combine(list(src.values()), list(src))
+        if len(src) >= 2:
+            v = [x["value"] for x in src.values()]
+            sg = [x["sigma"] for x in src.values()]
+            w = 1 / np.array(sg) ** 2
+            mean = float(np.sum(w * v) / w.sum())
+            chi2 = float(np.sum(((np.array(v) - mean) / np.array(sg)) ** 2) / (len(v) - 1))
+            e["agreement"] = dict(chi2_reduced=chi2,
+                                  z=float((v[0] - v[1]) / np.hypot(sg[0], sg[1])) if len(v) == 2 else None,
+                                  between=list(src))
+    relative_levels(rows)
+    return dict(parts=list(parts), ramp=rows)
 
 
 def merge(seq, analyses):

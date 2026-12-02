@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from .io import DARK, LEDS, MAIN, aux_led, step_channel
+from .io import DARK, LEDS, MAIN, aux_led, is_probe, measurement_start_tick, step_channel, timeline_mismatch
 from .response import build_response, linearize
 from .segment import segment
 from .timing import find_timing
@@ -123,9 +123,51 @@ def fit_gain_offset(d, L, sL):
         cov = cov * max(float(np.sum(resid ** 2) / (len(d) - 2)), 1.0)
     G, c = coef           # L = G d - c, d0 = c / G
     d0 = c / G
-    J = np.array([-c / G ** 2, 1 / G])
-    sd0 = float(np.sqrt(J @ cov @ J))
-    return dict(gain=estimate(G, np.sqrt(cov[0, 0])), offset=estimate(d0, sd0))
+    J = np.array([[1.0, 0.0], [-c / G ** 2, 1 / G]])      # d(G, d0) / d(G, c)
+    cgd = J @ cov @ J.T
+    return dict(gain=estimate(G, np.sqrt(cgd[0, 0])), offset=estimate(d0, np.sqrt(cgd[1, 1])),
+                cov_gain_offset=cgd.tolist())
+
+
+def fit_light(fit, d):
+    """light of the reference path at 1.024 V, DAC d, from a comparison fit L = G (d - d0), in DAC
+    counts of the candidate path at 2.5 V (the comparisons' candidates): G (d - d0) / nominal Vref;
+    and its gradient with respect to (G, d0)"""
+    G, d0 = fit["gain"]["value"], fit["offset"]["value"]
+    return G * (d - d0) / NOMINAL_VREF, np.array([(d - d0) / NOMINAL_VREF, -G / NOMINAL_VREF])
+
+
+def ramp_fit_ratios(levels, fits):
+    """level-to-level ratios of the ramp predicted by the power path comparisons (path p at 2.5 V is
+    the candidate, path p + 1 at 1.024 V the reference of comparison 'path{p}{p+1}'):
+      path p at 2.5 V, DAC a -> path p + 1 at 1.024 V, DAC d:  G (d - d0) / (nominal Vref * a)
+      path p + 1 at 1.024 V, DAC d1 -> DAC d2:                 (d2 - d0) / (d1 - d0)
+    Adds row['ratio_from_fit'] (with 'fit': the comparison used) where it applies. Useful where the
+    direct ramp steps are invalid (e.g. saturated levels 51-53); assumes path p at 2.5 V proportional
+    to its DAC and path p + 1 linear with the fitted offset (d slightly outside the compared DACs)."""
+    for prev, row in zip(levels[:-1], levels[1:]):
+        name = None
+        if (prev["path"], prev["vref"]) == (row["path"] - 1, 1) and row["vref"] == 0:
+            name = f"path{prev['path']}{row['path']}"
+            fit = fits.get(name)
+            if fit and fit["gain"]["valid"] and fit["offset"]["valid"]:
+                L, g = fit_light(fit, row["dac"])
+                r, gr = L / prev["dac"], g / prev["dac"]
+            else:
+                continue
+        elif (prev["path"], prev["vref"], row["vref"]) == (row["path"], 0, 0) and row["path"] >= 2:
+            name = f"path{row['path'] - 1}{row['path']}"
+            fit = fits.get(name)
+            if not (fit and fit["gain"]["valid"] and fit["offset"]["valid"]) or row["path"] != 3:
+                continue    # (path 2 has no fitted offset worth using: the direct ratio is better)
+            d0 = fit["offset"]["value"]
+            r = (row["dac"] - d0) / (prev["dac"] - d0)
+            gr = np.array([0.0, (row["dac"] - prev["dac"]) / (prev["dac"] - d0) ** 2])
+        else:
+            continue
+        cov = np.asarray(fit["cov_gain_offset"])
+        row["ratio_from_fit"] = estimate(r, float(np.sqrt(max(gr @ cov @ gr, 0.0))), fit=name)
+    return levels
 
 
 # ---------------- aux results ----------------
@@ -224,15 +266,33 @@ def aux_results(seq, stats, lin, curves, chans, rinfos):
             nominal=int(m.group(2)) / int(m.group(1)))
     out["ranges"] = ranges
 
-    # CUR linearity check: s(c) / s(15) vs c / 15 at linear PWM 255
+    # CUR linearity check at linear PWM 255: s(c) / s(15) vs c / 15 ("cur15"); or, where the CUR
+    # ruler has the setting of the primary PWM ruler (same IMAX and LED, light in its units q),
+    # s(c) vs 255 c / 15 ("pwm ruler": also when CUR 15 is saturated, e.g. in the 8x pass, so the
+    # dim CUR values come from the 8x pass). Per CUR value the more precise one.
     rc = [i for i, st in enumerate(steps) if st["tag"] == "ruler-cur"]
     full = [i for i in rc if steps[i]["c"] == 15 and ok[i]]
     chk = []
-    if full:
-        f15 = s[full[0]]
-        for i in rc:
-            c = steps[i]["c"]
-            chk.append(dict(c=c, **estimate(s[i] / f15 / (c / 15), sg[i] / f15 / (c / 15), ok[i])))
+    sc = lin.get("sigma_curve", np.full(len(s), np.nan))
+    for i in rc:
+        c = steps[i]["c"]
+        cands = []
+        if full:
+            f15, j = s[full[0]], full[0]
+            v = s[i] / f15 / (c / 15)
+            sv = abs(v) * (np.hypot(sg[i] / s[i], sg[j] / f15) if i != j else sg[i] / s[i])
+            cands.append(estimate(v, sv, ok[i], method="cur15"))
+        ri = rinfos.get(chans[i]) or {}
+        prim = ri.get("primary") or []
+        if (ri.get("units_absolute") and len(prim) == 3 and prim[1] == f"{steps[i]['imax']}mA"
+                and prim[2] == f"{LEDS[aux_led(steps[i]) or 0].upper()}15"):
+            ref = 255.0 * c / 15
+            cands.append(estimate(s[i] / ref, np.hypot(sg[i], sc[i]) / ref, ok[i], method="pwm ruler"))
+        good = [e for e in cands if e["valid"] and e["sigma"] > 0]
+        if good:
+            chk.append(dict(c=c, **min(good, key=lambda e: e["sigma"])))
+        elif cands:
+            chk.append(dict(c=c, **cands[0]))
     out["cur_linearity"] = chk
     return out
 
@@ -273,7 +333,7 @@ def main_results(seq, stats, lin):
         if st["tag"] != "level":
             continue
         row = dict(level=st["level"], step=i, path=st["path"], vref=st["vref"], dac=st["dac"],
-                   s=estimate(s[i], sg[i], ok[i]))
+                   s=estimate(s[i], sg[i], ok[i]), sat=_val(stats["sat"][i]))
         if prev is not None:
             j = prev["step"]
             r = s[i] / s[j]
@@ -283,7 +343,7 @@ def main_results(seq, stats, lin):
                 row["ratio_nominal"] = st["dac"] / prev["dac"]
         levels.append(row)
         prev = row
-    out["ramp"] = levels
+    out["ramp"] = ramp_fit_ratios(levels, {k: out[k]["fit"] for k in ("path12", "path23")})
     return out
 
 
@@ -304,8 +364,9 @@ def _by_channel(per, chans, default, keys):
 def analyze_recording(rec, seq, channel=None, quadratic=True):
     """channel: camera channel for main LED steps (default: the app's channel if r/g/b, else g).
     Aux steps use the channel of their LED's color."""
-    if rec.sequence and rec.sequence != seq["name"]:
-        raise ValueError(f"{rec.name}: recorded for sequence {rec.sequence!r}, not {seq['name']!r}")
+    bad = timeline_mismatch(rec, seq)
+    if bad:
+        raise ValueError(f"{rec.name}: {bad}")
     if channel is None:
         channel = rec.app_channel if rec.app_channel in ("r", "g", "b") else "g"
     model, timing = find_timing(rec, seq, quadratic=quadratic)
@@ -313,8 +374,7 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
     notes = list(rec.notes)
     if "warning" in timing:
         warnings.append(timing["warning"])
-    preview_end = sum(s["ticks"] for s in seq["steps"] if s["block"] == "preview")
-    w, n = rec.check_settings(model.t(0), model.t(seq["total_ticks"]), model.t(preview_end))
+    w, n = rec.check_settings(model.t(0), model.t(seq["total_ticks"]), model.t(measurement_start_tick(seq)))
     warnings += w
     notes += n
     if model.t(0) < rec.t[0]:
@@ -354,7 +414,7 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
     stats["noise"] = per[default]["noise"]
     lin = _by_channel(lins, chans, default, LIN_KEYS)
 
-    measured = np.array([st["kind"] != DARK and not st["block"].startswith(("sync", "preview"))
+    measured = np.array([st["kind"] != DARK and not st["block"].startswith(("sync", "preview")) and not is_probe(st)
                          for st in seq["steps"]])
     n_sat = int(np.sum(stats["saturated"] & measured))
     n_empty = int(np.sum((stats["n"] == 0) & measured))
@@ -373,7 +433,7 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
             d0 = fit["offset"]["value"]
             p3 = [(i, s["dac"] - d0) for i, s in enumerate(seq["steps"])
                   if s["kind"] == MAIN and s["path"] == 3 and chans[i] == c
-                  and not s["block"].startswith(("sync", "preview")) and s["dac"] - d0 > 0]
+                  and not s["block"].startswith(("sync", "preview")) and not is_probe(s) and s["dac"] - d0 > 0]
             mask = np.array([x == c for x in chans])
             try:
                 curve2, ri2 = build_response(seq, per[c], step_mask=mask,
@@ -386,6 +446,7 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
                 lins[c] = linearize(curve2, per[c])
                 lin = _by_channel(lins, chans, default, LIN_KEYS)
                 results["ramp"] = main_results(seq, stats, lin)["ramp"]
+                ramp_fit_ratios(results["ramp"], {k: results[k]["fit"] for k in ("path12", "path23")})
     main_ch = default if seq["name"] == "aux" else channel
     return dict(label=rec.label, name=rec.name, channel=channel, pass_kind=rec.pass_kind,
                 exposure_factor=rec.exposure_factor, timing=timing, warnings=warnings, notes=notes,

@@ -1,9 +1,12 @@
 """Requirements A1-A6 and M1-M4 of docs/REQUIREMENTS.md, on the real sequences.
 
-The real sequences/aux.json and main.json are played through synth.py (camera and app model, see
-synth.CAMERA and synth.SCENARIOS) as the app's 1x and 8x passes, written to files and analyzed
+The real sequences/aux.json, main.json and mainlow.json are played through synth.py (camera and app
+model calibrated on the real first session, see synth.CAMERA, synth.SCENARIOS and synth.TRUTH) as
+the app's 1x and 8x passes (with the probe section's exposure switch), written to files and analyzed
 through run.analyze_files (the run.py path, merged 1x + 8x), for several seeds and for each light
-scenario. Each requirement is checked exactly as written: measured (not extrapolated) where required,
+scenario: aux on a card and through a diffuser; main on the wall together with mainlow through the
+diffuser (M2 and M4 levels 1-6 from mainlow, M1, M3 and M4 levels 6-53 from main; M4 levels 6-12
+from both, which must agree, and the combined ramp 1-53). Each requirement is checked exactly as written: measured (not extrapolated) where required,
 the reported sigma within the limit, and the true synthetic value within 3 sigma. For quantities with
 many points (A3: the whole curve, M4: 52 ramp steps) the truth check is statistical, because
 neighbouring points share errors: rms(z) <= 1.5, at most 5 % of the points beyond 3 sigma, none
@@ -26,9 +29,11 @@ import run  # noqa: E402
 import synth  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+from anducal.merge import combine_ramps  # noqa: E402
+
 SEEDS = (101, 202, 303, 404, 505)
 AUX_SCENARIOS = ("card", "diffuser")
-MAIN_SCENARIOS = ("wall",)
+MAIN_SCENARIOS = (("wall", "diffuser-main"),)     # (main, mainlow)
 
 
 def analyze(name, scenario, seed, tmp, seq_path=None):
@@ -100,8 +105,9 @@ def check_aux(m):
         prod = r[0]["value"] * r[1]["value"] * r[2]["value"]
         sp = prod * np.sqrt(sum(_rel(x) ** 2 for x in r[:3]))
         z = abs(r[3]["value"] - prod) / np.hypot(r[3]["sigma"], sp)
-        out.append(dict(id="A4 5-30 = product", ok=bool(z <= 2), sigma=float(_rel(r[3])), limit=None,
-                        z=float(z), detail=f"{z:.2f} sigma from the product (limit 2)"))
+        # docs/REQUIREMENTS.md: "5->30 consistent with the product within 3 sigma"
+        out.append(dict(id="A4 5-30 = product", ok=bool(z <= 3), sigma=float(_rel(r[3])), limit=None,
+                        z=float(z), detail=f"{z:.2f} sigma from the product (limit 3)"))
     else:
         out.append(dict(id="A4 5-30 = product", ok=False, sigma=None, limit=None, detail="missing"))
     # A5: |deviation| <= 1 % for every CUR value, and measured well enough to tell (sigma <= 0.5 %)
@@ -128,31 +134,56 @@ def check_aux(m):
     return out
 
 
-def check_main(m, seq):
+def _ramp_ratios(m, steps, levels, key="ratio_to_previous"):
+    rows = {r["level"]: r for r in m["ramp"]}
+    ests = [rows[lv].get(key) if lv in rows else None for lv in levels]
+    trues = [synth.step_light(steps[lv])[1] / synth.step_light(steps[lv - 1])[1] for lv in levels]
+    return ests, trues
+
+
+def check_main(m, seq, ml, seq_low):
+    """m, seq: main (wall); ml, seq_low: mainlow (diffuser)"""
     t = synth.main_true()
     out = []
-    f23, f12 = m["path23"]["fit"], m["path12"]["fit"]
+    f23, f12 = m["path23"]["fit"], ml["path12"]["fit"]
     out.append(single("M1 gain", f23["gain"] if f23 else None, t["path23_gain"], 0.003))
     out.append(single("M1 offset", f23["offset"] if f23 else None, t["path23_offset"], 0.2, rel=False))
-    out.append(single("M2 gain", f12["gain"] if f12 else None, t["path12_gain"], 0.02))
+    out.append(single("M2 gain (mainlow)", f12["gain"] if f12 else None, t["path12_gain"], 0.02))
     out.append(single("M3 vref", m["vref"]["ratio"], synth.TRUTH["vref_ratio"], 0.003))
-    steps = {s["level"]: s for s in seq["steps"] if s["tag"] == "level"}
-    ests, trues = [], []
-    for r in m["ramp"]:
-        if r["level"] == 1:
-            continue
-        ests.append(r.get("ratio_to_previous"))
-        trues.append(synth.step_light(steps[r["level"]])[1] / synth.step_light(steps[r["level"] - 1])[1])
-    out.append(many("M4 ramp steps", ests, trues, 0.01, required=len(steps) - 1))
+    steps = {s["level"]: s for s in seq_low["steps"] if s["tag"] == "level"}
+    steps.update({s["level"]: s for s in seq["steps"] if s["tag"] == "level"})
+    out.append(many("M4 1-6 (mainlow)", *_ramp_ratios(ml, steps, range(2, 7)), 0.01, required=5))
+    out.append(many("M4 6-12 (mainlow)", *_ramp_ratios(ml, steps, range(7, 13)), 0.01, required=6))
+    out.append(many("M4 6-12 (main)", *_ramp_ratios(m, steps, range(7, 13)), 0.01, required=6))
+    out.append(many("M4 12-53 (main)", *_ramp_ratios(m, steps, range(13, 54)), 0.01, required=41))
+    # the steps across the path switches, from the comparison fits (used where the direct steps are
+    # invalid, e.g. saturated levels 51-53)
+    e, tr = _ramp_ratios(m, steps, [51], "ratio_from_fit")
+    out.append(single("M4 50-51 (path23 fit)", e[0], tr[0], 0.01))
+    e, tr = _ramp_ratios(ml, steps, [6], "ratio_from_fit")
+    out.append(single("M4 5-6 (path12 fit)", e[0], tr[0], 0.01))
+    comb = combine_ramps({"mainlow": ml, "main": m})
+    z = [abs(r["agreement"]["z"]) for r in comb["ramp"] if r.get("agreement")]
+    out.append(dict(id="M4 6-12 main = mainlow", ok=bool(len(z) == 6 and max(z) <= 3), sigma=None, limit=None,
+                    z=float(max(z)) if z else None,
+                    detail=f"{len(z)} ratios in both, max |z| {max(z):.2f} (limit 3)" if z else "no overlap"))
+    out.append(many("M4 1-53 combined", *_ramp_ratios(dict(ramp=comb["ramp"]), steps, range(2, 54), "ratio"),
+                    0.01, required=52))
     return out
 
 
 def evaluate(name, scenario, seeds, tmp, seq_path=None):
-    """{requirement id: [result per seed]}"""
+    """{requirement id: [result per seed]}. name "aux", or "main" with scenario (main, mainlow)"""
     res = {}
     for seed in seeds:
-        seq, _, m = analyze(name, scenario, seed, tmp, seq_path)
-        for r in (check_aux(m) if name == "aux" else check_main(m, seq)):
+        if name == "aux":
+            _, _, m = analyze(name, scenario, seed, tmp, seq_path)
+            rows = check_aux(m)
+        else:
+            seq, _, m = analyze("main", scenario[0], seed, tmp)
+            seq_low, _, ml = analyze("mainlow", scenario[1], seed, tmp)
+            rows = check_main(m, seq, ml, seq_low)
+        for r in rows:
             res.setdefault(r["id"], []).append(dict(r, seed=seed))
     return res
 
@@ -183,13 +214,17 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         for name, scs in (("aux", AUX_SCENARIOS), ("main", MAIN_SCENARIOS)):
             for sc in scs:
-                print(f"\n{name} / {sc}: {synth.SCENARIOS[sc]['description']}")
-                print(f"{'requirement':24} {'pass':5} {'worst sigma':>12} {'limit':>8} {'margin':>8}")
+                if name == "aux":
+                    print(f"\naux / {sc}: {synth.SCENARIOS[sc]['description']}")
+                else:
+                    print(f"\nmain / {sc[0]}: {synth.SCENARIOS[sc[0]]['description']}\n"
+                          f"mainlow / {sc[1]}: {synth.SCENARIOS[sc[1]]['description']}")
+                print(f"{'requirement':26} {'pass':5} {'worst sigma':>12} {'limit':>8} {'margin':>8}")
                 for r in summary(evaluate(name, sc, SEEDS, tmp)):
                     pct = "" if r["id"].startswith("M1 offset") else "%"
                     k = 1 if pct == "" else 100
                     ws = f"{k * r['worst_sigma']:.3g}{pct}" if r["worst_sigma"] is not None else "-"
                     lim = f"{k * r['limit']:.3g}{pct}" if r["limit"] else "-"
                     mg = f"x{r['margin']:.1f}" if r["margin"] else "-"
-                    print(f"{r['id']:24} {'ok' if r['ok'] else 'FAIL':5} {ws:>12} {lim:>8} {mg:>8}  "
+                    print(f"{r['id']:26} {'ok' if r['ok'] else 'FAIL':5} {ws:>12} {lim:>8} {mg:>8}  "
                           + "; ".join(r["failed"][:3]))

@@ -18,7 +18,7 @@ continued linearly (flagged). The fit covariance gives the curve's own uncertain
 
 import numpy as np
 
-from .io import AUX, LEDS, MAIN, aux_led
+from .io import AUX, LEDS, MAIN, aux_led, is_probe
 
 MIN_SIGNAL = 0.3        # camera counts above dark
 MIN_SNR = 4.0
@@ -162,7 +162,8 @@ def fit_curve(u, logx, sig_dy_rel, gid, n_groups, tau=None, du=KNOT_SPACING, pen
 
 # ---------------- ruler groups ----------------
 
-PRIMARY = {"aux": ("ruler-pwm", "5mA", "G15"), "main": ("all", "path2", "1.024V")}
+PRIMARY = {"aux": ("ruler-pwm", "5mA", "G15"), "main": ("all", "path2", "1.024V"),
+           "mainlow": ("all", "path2", "1.024V")}
 
 
 def ruler_groups(seq, step_mask=None):
@@ -172,7 +173,7 @@ def ruler_groups(seq, step_mask=None):
     for i, s in enumerate(seq["steps"]):
         if step_mask is not None and not step_mask[i]:
             continue
-        if s["block"] in ("preview",) or s["block"].startswith("sync") or s["tag"] == "anchor":
+        if s["block"] in ("preview",) or s["block"].startswith("sync") or s["tag"] == "anchor" or is_probe(s):
             continue
         if s["kind"] == AUX and s["linear"]:
             if s["block"] == "ruler-cur":      # CUR linearity is checked, not assumed
@@ -204,12 +205,12 @@ def point_valid(stats, i):
 
 def build_response(seq, stats, fit_drift=None, step_mask=None, extra_groups=None):
     """fit the camera response; returns (Curve, info with the ruler points per group).
-    fit_drift (default: main sequence only, where ruler groups span several blocks): fit a common
+    fit_drift (default: main LED sequences only, where ruler groups span several blocks): fit a common
     linear LED drift over the sequence; light values then refer to the sequence start.
     step_mask: use only these steps (one camera channel). extra_groups: more ruler groups
     {key: [(step index, x), ...]} (main: path 3 with x = DAC - fitted offset)."""
     if fit_drift is None:
-        fit_drift = seq["name"] == "main"
+        fit_drift = seq["name"] != "aux"
     groups, primary = ruler_groups(seq, step_mask)
     groups.update(extra_groups or {})
     if not groups:

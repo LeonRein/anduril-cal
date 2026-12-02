@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .io import DARK
+from .io import DARK, is_probe
 
 WINDOW_FRACTION = 0.6    # use the middle 60 % of each step
 TRIM = 0.2               # trimmed mean: drop 20 % on each side (with >= 5 frames)
@@ -92,10 +92,13 @@ def shrink_sem(stats, floor, prior_dof=4.0):
 
 def dark_level(seq, stats, t_mid):
     """dark level as a function of time from the DARK steps.
-    A smooth weighted fit (polynomial in time, degree up to 2) averages over all dark steps; if the
+    A smooth weighted fit (polynomial in time, degree up to 2) averages over all dark steps (not the
+    probe section's); if the
     dark level varies more than that (stray light changing), the dark steps are interpolated instead.
     Returns (dark(t), sigma(t), dark step indices used)."""
-    idx = [i for i, s in enumerate(seq["steps"]) if s["kind"] == DARK and stats["n"][i] >= 2]
+    # not the probe's dark gaps: in the 1x pass the app switches the exposure around them
+    idx = [i for i, s in enumerate(seq["steps"]) if s["kind"] == DARK and stats["n"][i] >= 2
+           and not is_probe(s)]
     if not idx:
         raise ValueError("no usable DARK steps")
     idx = np.array(idx)

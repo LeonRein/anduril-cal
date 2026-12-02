@@ -34,7 +34,7 @@ def results_json(seq, analyses, files, merged):
                          pass_kind=a.get("pass_kind"), exposure_factor=a.get("exposure_factor"),
                          responses=a["responses"], results=a["results"], steps=step_table(seq, a)))
     return clean(dict(format="anduril-cal-results", version=1, sequence=seq["name"],
-                      recordings=recs, merged=merged))
+                      timeline=seq.get("_path"), total_ticks=seq["total_ticks"], recordings=recs, merged=merged))
 
 
 # ---------------- Markdown ----------------
@@ -109,6 +109,8 @@ def exp_curve_md(ec):
 
 def report_md(seq, analyses, files, merged, plots):
     L = [f"# anduril-cal results: {seq['name']}", ""]
+    if seq.get("_path"):
+        L += [f"Timeline: `{seq['_path']}` ({seq['total_ticks']} ticks, {len(seq['steps'])} steps)", ""]
     if seq["name"] == "aux" and "exp_curve" in merged:
         L += key_values_md(merged["exp_curve"])
     L += ["## Recordings", "",
@@ -149,7 +151,8 @@ def report_md(seq, analyses, files, merged, plots):
                      + " | ".join(per) + " |")
         L += exp_curve_md(merged["exp_curve"])
         L += ["", "Ruler consistency: linear PWM ruler vs CUR ruler (block ruler-cur, linearized with the PWM "
-                  "ruler; s(c)/s(15) / (c/15) is 1 if both are linear):", ""]
+                  "ruler; s(c)/s(15) / (c/15), or where CUR 15 is saturated s(c) / (255 c/15) in the PWM "
+                  "ruler's units; 1 if both are linear):", ""]
         for a in analyses:
             cl = [c for c in a["results"]["cur_linearity"] if c["valid"]]
             if cl:
@@ -162,6 +165,8 @@ def report_md(seq, analyses, files, merged, plots):
                                        ("path12", "Power path 1 → 2", "path 2 at 1.024 V, DAC d",
                                         "path 1 at 2.5 V, DAC a")):
             m = merged[name]
+            if not m["per_dac"]:
+                continue
             L += ["", f"## {title}", "",
                   f"Reference {ref}; candidates {cand}. a* = candidate DAC where both are equal, "
                   "R(d) = a* · 2.5 / (d · 1.024) (nominal Vref ratio).", "",
@@ -177,18 +182,84 @@ def report_md(seq, analyses, files, merged, plots):
             L += ["", "## Vref ratio", "",
                   f"2.5 V / 1.024 V reference (path 2): measured {fmt(v['ratio'], 6)}, nominal "
                   f"{v['nominal']:.6f}, measured / nominal {fmt(v['ratio_vs_nominal'], 6)}"]
-        L += ["", "## Ramp", "",
-              "| level | path | Vref | DAC | ratio to previous | nominal (DAC ratio) | relative to level 1 |",
-              "|---|---|---|---|---|---|---|"]
-        for r in merged["ramp"]:
-            nom = f"{r['ratio_nominal']:.4f}" if "ratio_nominal" in r else ""
-            L.append(f"| {r['level']} | {r['path']} | {'2.5 V' if r['vref'] else '1.024 V'} | {r['dac']} | "
-                     f"{fmt(r.get('ratio_to_previous'), 5)} | {nom} | {fmt(r.get('relative'), 5)} |")
+        L += ramp_md(merged["ramp"])
     L += ["", "## Plots", ""]
     for p in plots:
         L.append(f"![{p.stem}]({p.name})")
     L.append("")
     return "\n".join(L)
+
+
+def rel_fmt(e):
+    if not e or not e.get("valid"):
+        return "–"
+    if e["value"] == 1.0 and e["sigma"] == 0.0:
+        return f"1 (level {e.get('to')})"
+    return f"{fmt(e, 5)} (to {e.get('to')})"
+
+
+def ramp_md(ramp, title="## Ramp", sources=False):
+    L = ["", title, "",
+         "Ratio to the previous level: measured directly; 'from comparison fit' is predicted by the power "
+         "path comparison fit (G, d0) where the step crosses a path or stays on path 3. The used ratio is "
+         "the direct one if valid, else the fit's.", "",
+         "| level | path | Vref | DAC | ratio to previous (direct) | from comparison fit | nominal (DAC ratio) | "
+         "used | relative (to level) |" + (" per sequence |" if sources else ""),
+         "|---|---|---|---|---|---|---|---|---|" + ("---|" if sources else "")]
+    for r in ramp:
+        nom = f"{r['ratio_nominal']:.4f}" if "ratio_nominal" in r else ""
+        ff = r.get("ratio_from_fit")
+        fit = f"{fmt(ff, 5)} ({ff['fit']})" if ff and ff.get("valid") else ""
+        used = fmt(r.get("ratio"), 5)
+        if r.get("ratio_source") and r["ratio_source"] != "direct":
+            used += f" ({r['ratio_source']})"
+        row = (f"| {r['level']} | {r['path']} | {'2.5 V' if r['vref'] else '1.024 V'} | {r['dac']} | "
+               f"{fmt(r.get('ratio_to_previous'), 5)} | {fit} | {nom} | {used} | {rel_fmt(r.get('relative'))} |")
+        if sources:
+            per = "; ".join(f"{k}: {fmt(v, 5)}" + (f" ({v['source']})" if v.get("source") not in (None, "direct") else "")
+                            for k, v in r.get("sources", {}).items())
+            ag = r.get("agreement")
+            if ag and ag.get("z") is not None:
+                per += f"; z = {ag['z']:+.2f}"
+            row += f" {per} |"
+        L.append(row)
+    fits = [r for r in ramp if r.get("ratio_from_fit") and r["ratio_from_fit"].get("valid")]
+    if fits:
+        L.append("")
+    prev = {r["level"]: r for r in ramp}
+    for r in fits:
+        d = r.get("ratio_to_previous")
+        f = r["ratio_from_fit"]
+        sat = []
+        for lv in (r["level"] - 1, r["level"]):
+            for lab, x in (prev.get(lv, {}).get("saturated") or {}).items():
+                sat.append(f"level {lv}: {100 * x:.1f} % saturated pixels in {lab}")
+        direct = (f"direct {fmt(d, 5)}" + (f", fit − direct = {r['fit_vs_direct_z']:+.2f} σ" if "fit_vs_direct_z" in r else "")
+                  if d and d.get("valid") else "direct step invalid" + (f": {'; '.join(sat)}" if sat else ""))
+        L.append(f"- step {r['level'] - 1}→{r['level']} from {f['fit']} fit: {fmt(f, 5)} ({direct})")
+    return L
+
+
+def combined_ramp_md(comb):
+    L = [f"# anduril-cal results: main LED ramp, combined ({', '.join(comb['parts'])})", "",
+         "Each level-to-level ratio from every sequence that has both levels (mainlow: levels 1–12 through "
+         "the diffuser; main: levels 6–53), combined with inverse-variance weights; z: agreement between "
+         "two sequences (should be within ±2–3)."]
+    L += ramp_md(comb["ramp"], title="## Ramp", sources=True)
+    zs = [r["agreement"]["z"] for r in comb["ramp"] if r.get("agreement") and r["agreement"].get("z") is not None]
+    if zs:
+        L += ["", f"Overlap: {len(zs)} ratios measured in two sequences, |z| max {max(abs(z) for z in zs):.2f}, "
+                  f"rms {float(np.sqrt(np.mean(np.square(zs)))):.2f}."]
+    L.append("")
+    return "\n".join(L)
+
+
+def write_combined_ramp(comb, out, name="ramp_combined"):
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json.dumps(clean(dict(format="anduril-cal-ramp", version=1, **comb)), indent=1))
+    (out / f"{name}.md").write_text(combined_ramp_md(comb))
+    return [out / f"{name}.json", out / f"{name}.md"]
 
 
 # ---------------- plots ----------------
@@ -328,19 +399,24 @@ def make_plots(seq, analyses, merged, out, name):
         fig.tight_layout()
         save(fig, "comparisons")
 
-    if seq["name"] == "main":
+    if seq["name"] != "aux":
         rr = [r for r in merged["ramp"] if r.get("ratio_to_previous") and r["ratio_to_previous"]["valid"]]
         fig, ax = plt.subplots(figsize=(11, 4.5))
         lv = np.array([r["level"] for r in rr])
         v = np.array([r["ratio_to_previous"]["value"] for r in rr])
         s = np.array([r["ratio_to_previous"]["sigma"] for r in rr])
         ax.errorbar(lv, v, yerr=s, fmt="o", ms=3, label="measured (merged)")
+        ff = [r for r in merged["ramp"] if r.get("ratio_from_fit") and r["ratio_from_fit"]["valid"]]
+        if ff:
+            ax.errorbar([r["level"] for r in ff], [r["ratio_from_fit"]["value"] for r in ff],
+                        yerr=[r["ratio_from_fit"]["sigma"] for r in ff], fmt="s", mfc="none", ms=6,
+                        label="from the power path comparison fit")
         nl = [r for r in rr if "ratio_nominal" in r]
         ax.plot([r["level"] for r in nl], [r["ratio_nominal"] for r in nl], "x", color="0.5",
                 label="DAC ratio (same path and Vref)")
         ax.set_xlabel("ramp level")
         ax.set_ylabel("light(level) / light(level − 1)")
-        ax.set_title("main LED ramp: level-to-level ratios")
+        ax.set_title(f"main LED ramp ({seq['name']}): level-to-level ratios")
         ax.legend()
         fig.tight_layout()
         save(fig, "ramp")

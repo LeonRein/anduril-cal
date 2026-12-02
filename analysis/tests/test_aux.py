@@ -1,4 +1,7 @@
-"""Aux sequence: exp PWM curve, loneoceans' rows and current range ratios within 1 %."""
+"""Aux sequence: exp PWM curve, loneoceans' rows and current range ratios within 1 %.
+
+Method tests: the synthetic chip has the steep datasheet-like curve and the earlier sRGB camera
+(conftest.AUX_TRUTH / AUX_CAMERA)."""
 
 import numpy as np
 import pytest
@@ -12,7 +15,7 @@ def exp_errors(points):
     p = np.array([q["p"] for q in points if q["valid"]])
     f = np.array([q["f"] for q in points if q["valid"]])
     s = np.array([q["sigma"] for q in points if q["valid"]])
-    return p, f / synth.exp_curve_true(p) - 1, s / f
+    return p, f / synth.exp_curve_aw2016(p) - 1, s / f
 
 
 def series(a, block):
@@ -76,13 +79,13 @@ def test_key_values(aux_merged):
     kv = {r["p"]: r for r in aux_merged["exp_curve"]["key_values"]}
     for p in (24, 75, 127, 150):
         assert kv[p]["status"] == "measured", p
-        true = float(synth.exp_curve_true(p))
+        true = float(synth.exp_curve_aw2016(p))
         assert abs(kv[p]["f"] - true) <= 3 * kv[p]["sigma"], p
         assert kv[p]["q"] == pytest.approx(255 * kv[p]["f"])
     for p in (127, 150):
-        assert kv[p]["f"] == pytest.approx(float(synth.exp_curve_true(p)), rel=TOL)
+        assert kv[p]["f"] == pytest.approx(float(synth.exp_curve_aw2016(p)), rel=TOL)
     for p in (2, 6):
-        true = float(synth.exp_curve_true(p))
+        true = float(synth.exp_curve_aw2016(p))
         assert abs(kv[p]["f"] - true) <= max(3 * kv[p]["sigma"], 0.01 * true), p
     m = aux_merged["exp_curve"]["model"]
     assert m["chosen"] == "quant12"         # the synthetic curve is a 12-bit quantized exponential
@@ -107,21 +110,25 @@ def test_exposure_lock(seq_aux, aux_recs, aux_analyses):
     """frames before the app's exposure lock are not used; AE setting changes are no warning"""
     a = aux_analyses[0]
     rec = a["_rec"]
-    t_lock = aux_recs[0]["synth"]["t_lock_ms"]
+    # the 1x pass switches the exposure in the probe section: the final lock is exposureLockedT
+    t_lock = max(aux_recs[0]["synth"]["t_lock_ms"], aux_recs[0].get("exposureLockedT") or 0)
     assert rec.t_lock == pytest.approx(t_lock) and (~rec.locked).sum() > 50
+    assert aux_recs[0]["exposureLockedT"] > aux_recs[0]["synth"]["t_lock_ms"]
+    assert any(e["phase"] == "probe" for e in aux_recs[0]["aeLog"])
     assert not any("settings changed" in w for w in a["warnings"])
     st = a["_stats"]
     for i in np.nonzero(st["n"] > 0)[0]:      # every step mean uses exactly the locked frames
         inside = (rec.t >= st["t_lo"][i]) & (rec.t <= st["t_hi"][i])
         assert st["n"][i] == (inside & rec.locked).sum()
     assert (st["t_lo"] < rec.t_lock).any()   # (the preview overlaps the auto exposure)
-    # a late lock (after the preview): the steps before it have no frames, and a warning
+    # a late lock (after the start of the measurements): the steps before it have no frames, and a
+    # warning
     late = synth.make_recording(seq_aux, exposure="short", seed=3,
-                                camera=dict(synth.CAMERA, ae_s=16.0))
+                                camera=dict(synth.CAMERA, ae_s=70.0))
     from anducal.io import Recording
     from anducal.measure import analyze_recording
     b = analyze_recording(Recording(late), seq_aux)
-    assert any("locked" in w and "after the end of the preview" in w for w in b["warnings"])
+    assert any("locked" in w and "after the start of the first measurement step" in w for w in b["warnings"])
     rl = b["_rec"]
     st = b["_stats"]
     early = st["t_hi"] < rl.t_lock
