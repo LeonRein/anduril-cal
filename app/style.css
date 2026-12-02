@@ -43,7 +43,8 @@ fieldset {
 fieldset[disabled] { opacity: .5; }
 legend { color: var(--muted); padding: 0 4px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
-.setting { display: grid; grid-template-columns: 9em 1fr 6em; gap: 6px; align-items: center; margin: 4px 0; }
+.setting { display: grid; grid-template-columns: 8.5em 1fr 5.5em 4.5em; gap: 6px; align-items: center; margin: 4px 0; }
+.setting .out { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .setting input[type=range] { width: 100%; }
 .setting input[type=number] { width: 100%; }
 button, select, input[type=text], input[type=number] {

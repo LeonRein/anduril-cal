@@ -12,6 +12,23 @@ const PROPS = [
   'exposureMode', 'exposureTime', 'exposureCompensation', 'iso',
   'focusMode', 'focusDistance', 'whiteBalanceMode', 'colorTemperature', 'frameRate',
 ];
+const LABELS = {
+  exposureMode: 'Exposure mode',
+  exposureTime: 'Exposure time',
+  exposureCompensation: 'Exposure comp.',
+  iso: 'ISO',
+  focusMode: 'Focus mode',
+  focusDistance: 'Focus distance',
+  whiteBalanceMode: 'White balance',
+  colorTemperature: 'Color temp. (K)',
+  frameRate: 'Frame rate',
+};
+// readable value next to a slider
+function formatValue(p, v) {
+  if (p === 'exposureTime') return (v / 10).toFixed(1) + ' ms';  // unit: 100 µs
+  if (p === 'focusDistance') return v ? (1 / v).toFixed(2) + ' m' : '∞';  // diopters
+  return String(v);
+}
 // manual value properties and the mode they need
 const NEEDS_MODE = {
   exposureTime: ['exposureMode', 'manual'],
@@ -116,7 +133,8 @@ function buildSettingRows() {
     const row = document.createElement('div');
     row.className = 'setting';
     const name = document.createElement('label');
-    name.textContent = p;
+    name.textContent = LABELS[p] || p;
+    name.title = p;
     row.appendChild(name);
     if (Array.isArray(cap)) {
       const sel = document.createElement('select');
@@ -127,7 +145,10 @@ function buildSettingRows() {
         sel.appendChild(o);
       }
       if (settings[p] !== undefined) sel.value = settings[p];
+      // changes apply right away
+      sel.addEventListener('change', () => applyOne(p, sel.value));
       row.appendChild(sel);
+      row.appendChild(document.createElement('span'));
       row.appendChild(document.createElement('span'));
     } else if (typeof cap === 'object' && 'min' in cap) {
       const range = document.createElement('input');
@@ -135,16 +156,27 @@ function buildSettingRows() {
       const num = document.createElement('input');
       num.type = 'number';
       num.id = 'set_' + p;
+      const out = document.createElement('span');
+      out.id = 'out_' + p;
+      out.className = 'out';
       for (const el of [range, num]) {
         el.min = cap.min;
         el.max = cap.max;
         el.step = cap.step || 'any';
         el.value = settings[p] !== undefined ? settings[p] : cap.min;
       }
-      range.addEventListener('input', () => { num.value = range.value; });
-      num.addEventListener('input', () => { range.value = num.value; });
+      range.id = 'rng_' + p;
+      out.textContent = formatValue(p, Number(num.value));
+      // changes apply right away (debounced while dragging)
+      const changed = (v) => {
+        out.textContent = formatValue(p, Number(v));
+        applyOneSoon(p, Number(v));
+      };
+      range.addEventListener('input', () => { num.value = range.value; changed(range.value); });
+      num.addEventListener('change', () => { range.value = num.value; changed(num.value); });
       row.appendChild(range);
       row.appendChild(num);
+      row.appendChild(out);
     } else {
       continue;
     }
@@ -179,11 +211,24 @@ async function applySettings(c) {
   await track.applyConstraints({ advanced: [c] });
   const s = track.getSettings();
   for (const p of PROPS) {
+    if (s[p] === undefined) continue;
     const el = $('set_' + p);
-    if (el && s[p] !== undefined) el.value = s[p];
+    if (el) el.value = s[p];
+    if ($('rng_' + p)) $('rng_' + p).value = s[p];
+    if ($('out_' + p)) $('out_' + p).textContent = formatValue(p, s[p]);
   }
   showCaps();
   if (recording) recording.events.push({ t: performance.now(), settings: pickSettings(s) });
+}
+
+// apply a single property (its mode is switched to manual if needed)
+function applyOne(p, v) {
+  applySettings({ [p]: v }).catch(fail);
+}
+const pending = {};
+function applyOneSoon(p, v) {
+  clearTimeout(pending[p]);
+  pending[p] = setTimeout(() => applyOne(p, v), 150);
 }
 
 function pickSettings(s) {
