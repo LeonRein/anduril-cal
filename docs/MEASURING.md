@@ -9,9 +9,15 @@
 
 ## Setup
 
-- Light: lay it so it shines onto the card from 10–30 cm. The aux LEDs are much dimmer than the
-  main LED, so for the aux runs put the head close to the card (a few cm).
-- Phone: point the camera at the lit spot on the card, about 20–40 cm away, so the spot fills the
+Each run has its own light setup (the app's buttons say it too):
+
+| Run | Light button | Light |
+|---|---|---|
+| Aux LEDs | `1C` | head a few cm from the card (the aux LEDs are much dimmer than the main LED) |
+| Main LED (bright) | `2C` | 10–30 cm from the card |
+| Main LED (dim) | `3C` | a sheet of paper directly on the light head; the camera films the lit paper |
+
+- Phone: point the camera at the lit spot (or the lit paper), about 20–40 cm away, so it fills the
   marked square in the middle of the picture. Nothing in the picture may move during a run.
 - Room light off, no screens shining onto the card.
 
@@ -28,17 +34,23 @@ No EEPROM image: the calibration firmware never loads saved settings.
 
 ## Runs
 
-Two runs, each with two passes. The light plays the same sequence in both passes; only the
+Three runs, each with two passes. The light plays the same sequence in both passes; only the
 camera exposure differs (1× and 8×), so the analysis gets both the bright and the dim steps.
 
 1. In the app tap **Aux LEDs**, wait for "press 1C", click `1C` on the light.
    Pass 1 of 2 (1× exposure) runs about 3.5 min. Then the app says "Pass 2 of 2 (8× exposure):
    press 1C again": click `1C` once more.
-2. Tap **Main LED**, same with `2C` (about 4 min per pass). Move the light back first if the spot
-   is very bright.
+2. **Main LED (bright)**, same with `2C` (about 4 min per pass).
+3. **Main LED (dim)**, same with `3C`, with the paper on the light head.
+
+The first ~40 s of pass 1 are a setup check. It stops the run (with a sound) only for problems
+that make it useless: too few or uneven camera frames, a camera that keeps adjusting its exposure
+or ignores it, and on the dim run a lowest level the camera cannot see. Then click the light once
+to stop it, fix the setup and start again. Anything else (for example clipped brightest steps) is
+only a note. Every pass is downloaded as soon as it ends, also when it was stopped.
 
 The app locks focus and white balance, waits for the light's 10 s preview, sets the exposure itself,
-records, and stops on its own. Share the recordings to the laptop (e.g. to yourself by mail /
+records, and stops on its own. Copy the recordings (from Downloads) to the laptop (e.g. to yourself by mail /
 Drive) into `~/checkout/anduril-cal/data/`. Pressing the button may shake things a little: that is
 fine, the exposure is set only during the preview, and each pass calibrates itself (a slightly
 different position in pass 2 is fine too). What must not happen is movement during the 3–4 minutes
@@ -55,9 +67,8 @@ of measurement after the preview. Single passes can be repeated under "Advanced"
 
 ```bash
 cd ~/checkout/anduril-cal
-# the two aux recordings (1× and 8× exposure), then the two main recordings
-uv run analysis/run.py data/<aux pass 1> data/<aux pass 2> --sequence sequences/aux.json --out results/
-uv run analysis/run.py data/<main pass 1> data/<main pass 2> --sequence sequences/main.json --out results/
+# all recordings at once; the sequence of each one is found automatically
+uv run analysis/run.py data/*.json --out results/
 ```
 
 ## Afterwards

@@ -4,7 +4,7 @@
 // exposure control; mean brightness of a region per frame. Every run starts with a
 // probe section (bright and dim test steps) that the app checks live in pass 1.
 
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -100,7 +100,7 @@ const SEQ_INFO = {
   main: { title: 'Main', long: 'Main LED (bright)', button: '2C', channel: 'max', pwm: false,
     setup: 'the light 10–30 cm from the card' },
   mainlow: { title: 'Main dim', long: 'Main LED (dim)', button: '3C', channel: 'max', pwm: false,
-    setup: 'the paper diffuser directly on the light head, the lit paper filling the box' },
+    setup: 'paper directly on the light head, the lit paper filling the box' },
 };
 const SEQ_ORDER = ['aux', 'main', 'mainlow'];
 // both passes play the same sequence; only the camera exposure differs
