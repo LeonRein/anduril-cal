@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from .io import DARK, LEDS, aux_led, step_channel
+from .io import DARK, LEDS, MAIN, aux_led, step_channel
 from .response import build_response, linearize
 from .segment import segment
 from .timing import find_timing
@@ -47,17 +47,17 @@ def zero_crossing(seq, lin, block, xkey):
         rel = s[i] / ref - 1
         srel = (s[i] / ref) * np.sqrt((sg[i] / s[i]) ** 2 + (sg[r0] ** 2 + sg[r1] ** 2) / (4 * ref ** 2))
         rows.append(dict(cand=i, refs=[r0, r1], x=steps[i][xkey], rel=_val(rel), sigma=_val(srel),
-                         valid=bool(ok[i] and ok[r0] and ok[r1] and np.isfinite(rel))))
-    res = dict(block=block, points=rows)
+                         valid=bool(ok[i] and ok[r0] and ok[r1] and np.isfinite(rel)),
+                         _dref=float(-0.5 * s[i] / ref ** 2)))       # d rel / d s(each ref)
+    res = dict(block=block, points=rows)          # (keys starting with _ are not written)
     v = [r for r in rows if r["valid"]]
     if len(v) < 3:
         res.update(estimate(np.nan, np.nan, False), note="too few valid comparison points")
         return res
+    v.sort(key=lambda r: r["x"])
     x = np.array([r["x"] for r in v], dtype=float)
     y = np.array([r["rel"] for r in v])
     e = np.array([max(r["sigma"], 1e-5) for r in v])
-    o = np.argsort(x)
-    x, y, e = x[o], y[o], e[o]
     # sign change (rel rises with x); if none, the end closest to zero
     ch = np.nonzero((y[:-1] < 0) & (y[1:] >= 0))[0]
     if len(ch):
@@ -68,13 +68,21 @@ def zero_crossing(seq, lin, block, xkey):
         bracketed = False
     lo, hi = max(0, c - ZC_HALF_WINDOW + 1), min(len(x), c + ZC_HALF_WINDOW + 1)
     xs, ys, es = x[lo:hi], y[lo:hi], e[lo:hi]
+    vs = v[lo:hi]
+    # covariance: neighbouring candidates share a reference step
+    C = np.diag(es ** 2)
+    for j in range(len(vs)):
+        for k in range(j + 1, len(vs)):
+            for r in set(vs[j]["refs"]) & set(vs[k]["refs"]):
+                C[j, k] = C[k, j] = vs[j]["_dref"] * vs[k]["_dref"] * sg[r] ** 2
+    W = np.linalg.inv(C)
     xm = xs.mean()
-    A = np.vstack([np.ones_like(xs), xs - xm]).T / es[:, None]
-    coef, *_ = np.linalg.lstsq(A, ys / es, rcond=None)
-    cov = np.linalg.inv(A.T @ A)
-    resid = ys - (coef[0] + coef[1] * (xs - xm))
+    A = np.vstack([np.ones_like(xs), xs - xm]).T
+    cov = np.linalg.inv(A.T @ W @ A)
+    coef = cov @ A.T @ W @ ys
+    resid = ys - A @ coef
     dof = max(len(xs) - 2, 1)
-    chi2 = float(np.sum((resid / es) ** 2) / dof)
+    chi2 = float(resid @ W @ resid / dof)
     cov = cov * max(chi2, 1.0)
     a, b = coef
     if b <= 0:
@@ -187,7 +195,9 @@ def exp_series(seq, stats, lin, curves, chans, rinfos, block):
         # camera noise of the step and the anchor, plus the response curve between the two
         crel = curve_diff_sigma(curve, stats["signal"][i], dy_ref) if curve is not None else np.nan
         sf = abs(f) * np.sqrt((sg[i] / s[i]) ** 2 + arel ** 2 + crel ** 2) if s[i] > 0 else np.nan
-        points.append(dict(p=p, step=i, f=_val(f), sigma=_val(sf),
+        # the part common to many points (normalization, response curve): it does not average out
+        scorr = abs(f) * np.sqrt(arel ** 2 + crel ** 2) if np.isfinite(crel) else np.nan
+        points.append(dict(p=p, step=i, f=_val(f), sigma=_val(sf), sigma_corr=_val(scorr),
                            valid=bool(ok[i] and np.isfinite(f) and f > 0 and np.isfinite(sf)),
                            below_ruler=bool(lin["below_ruler"][i]), above_ruler=bool(lin["above_ruler"][i])))
     out["points"] = points
@@ -338,7 +348,7 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
             notes.append(f"channel {c}: ruler groups without overlap with the ruler range, not used for the "
                          f"camera response: {ri['skipped']}")
     stats = _by_channel(per, chans, default, COMBINED_KEYS)
-    stats["dark_sem"] = np.array([per[c or default]["dark_sem"] for c in chans])
+    stats["dark_sem"] = np.array([per[c or default]["dark_sem"][i] for i, c in enumerate(chans)])
     for k in ("t_lo", "t_hi", "t_mid"):
         stats[k] = per[default][k]
     stats["noise"] = per[default]["noise"]
@@ -350,13 +360,37 @@ def analyze_recording(rec, seq, channel=None, quadratic=True):
     n_empty = int(np.sum((stats["n"] == 0) & measured))
     if n_empty:
         warnings.append(f"{n_empty} measurement steps without usable frames")
-    results = (aux_results(seq, stats, lin, curves, chans, rinfos) if seq["name"] == "aux"
-               else main_results(seq, stats, lin))
+    if seq["name"] == "aux":
+        results = aux_results(seq, stats, lin, curves, chans, rinfos)
+    else:
+        results = main_results(seq, stats, lin)
+        # second pass: path 3 becomes a ruler with the offset from the path 2 -> 3 comparison
+        # (x = DAC - d0), so that the brightest ramp levels (above path 2 at 1023 / 2.5 V) are
+        # inside the ruler range. The comparisons are kept from the first pass.
+        fit = results["path23"]["fit"]
+        c = channel
+        if fit and fit["offset"]["valid"] and c in curves:
+            d0 = fit["offset"]["value"]
+            p3 = [(i, s["dac"] - d0) for i, s in enumerate(seq["steps"])
+                  if s["kind"] == MAIN and s["path"] == 3 and chans[i] == c
+                  and not s["block"].startswith(("sync", "preview")) and s["dac"] - d0 > 0]
+            mask = np.array([x == c for x in chans])
+            try:
+                curve2, ri2 = build_response(seq, per[c], step_mask=mask,
+                                             extra_groups={("all", "path3", "1.024V-d0"): p3})
+            except ValueError:
+                curve2 = None
+            if curve2 is not None:
+                curves[c], rinfos[c] = curve2, ri2
+                rinfos[c]["path3_offset_used"] = d0
+                lins[c] = linearize(curve2, per[c])
+                lin = _by_channel(lins, chans, default, LIN_KEYS)
+                results["ramp"] = main_results(seq, stats, lin)["ramp"]
     main_ch = default if seq["name"] == "aux" else channel
     return dict(label=rec.label, name=rec.name, channel=channel, pass_kind=rec.pass_kind,
                 exposure_factor=rec.exposure_factor, timing=timing, warnings=warnings, notes=notes,
                 step_channels=chans,
-                dark={c: dict(mean=float(np.nanmean(per[c]["dark"])), sem=float(per[c]["dark_sem"]),
+                dark={c: dict(mean=float(np.nanmean(per[c]["dark"])), sem=float(np.median(per[c]["dark_sem"])),
                               noise_per_frame=float(per[c]["noise"])) for c in used},
                 n_saturated_steps=n_sat, response=rinfos.get(main_ch), responses=rinfos, results=results,
                 _curve=curves.get(main_ch), _curves=curves, _stats=stats, _lin=lin, _rec_t=rec.t,

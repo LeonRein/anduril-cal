@@ -151,16 +151,18 @@ def build_aux():
     for q in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
               128, 160, 192, 224, 255]:
         red(True, q, "ruler", q=q)
-    # a second, dim ruler (CUR 1 instead of 15): the linear rulers only reach down to
-    # q = 1 (1/255 of full), the exponential curve goes far below that; this one
-    # extends the reference ~15x lower (its scale is fitted from the overlap)
+    # a second, dim ruler (10 mA, CUR 1 instead of 30 mA, CUR 15): the linear rulers
+    # only reach down to q = 1 (1/255 of full), the exponential curve goes far below
+    # that; this one extends the reference ~45x lower (its scale is fitted from the
+    # overlap)
     for q in [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96,
               128, 160, 192, 224, 255]:
-        s.aux(True, 30, (1, 0, 0), (q, 0, 0), "ruler", q=q)
+        s.aux(True, 10, (1, 0, 0), (q, 0, 0), "ruler", q=q)
     for p in range(0, 101):
         if p % 32 == 0:
             red(True, 255, "anchor")
-        red(False, p, "exp", p=p)
+        # the dimmest steps get twice the time (more frames to average)
+        red(False, p, "exp", p=p, ticks=2 * STEP if p <= 40 else STEP)
     red(True, 255, "anchor")
     s.dark(GAP)
 
@@ -266,7 +268,8 @@ def build_main(anduril):
     for level, (path, vref, dac) in read_ramp(anduril).items():
         if path == 3 and dac > MAX_PATH3_DAC or path == 3 and vref != V10:
             break
-        s.main(path, vref, dac, "level", level=level)
+        # levels 1-5 are barely above dark on the camera: 4x the time
+        s.main(path, vref, dac, "level", level=level, ticks=4 * STEP if level <= 5 else STEP)
     s.dark(GAP)
 
     sync(s, bright, 2, "sync-end")

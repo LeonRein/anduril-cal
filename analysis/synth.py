@@ -12,16 +12,18 @@ Model:
   clock    MCU ticks at `tick_hz` with a linear rate drift; the sequence starts `lead_s` seconds after
            the recording (the recording starts before the preview), dark before and after
   camera   frames at ~`fps` with time stamp jitter and dropped frames; each frame integrates the light
-           over its exposure window; aux LEDs mix into the camera channels (aux_mix); per pixel:
-           fixed gain (vignetting / uneven spot), ambient light, exposure and channel gain, sRGB-like
-           transfer with a different exponent per channel, pixel noise, rounding to 8 bit, clipping;
-           the frame value is the mean over the pixels, `sat` the fraction of pixels with any
-           channel >= 250
-  app      like app v4: fixed exposure while waiting, auto exposure during the preview (logged in
-           aeLog and settingChanges), then locked (long pass: 8 x); pass metadata
+           over its exposure window; aux LEDs mix into the camera channels (aux_mix); per work pixel:
+           fixed gain (uneven spot), stray light, exposure and channel gain, photon shot noise and
+           read noise (electrons per count from the scenario's ISO), a black offset (crushed blacks),
+           sRGB-like tone curve with a different exponent per channel, rounding to 8 bit, clipping;
+           frame value = mean over the pixels plus frame-wide noise, `sat` = fraction of pixels with
+           any channel >= 250. See CAMERA and SCENARIOS (conservative choices are marked).
+  app      like app v4/v5: fixed exposure while waiting, auto exposure on the preview (mean ~200/255,
+           < 0.1 % saturated; logged in aeLog and settingChanges), then locked; 8x pass: exposure
+           time x 8 up to one frame, the rest by ISO; pass metadata
 
 Usage:
-  synth.py SEQUENCE.json OUT.json [--exposure short|long] [--seed N]
+  synth.py SEQUENCE.json OUT.json [--exposure 1x|8x] [--scenario card|diffuser|wall] [--seed N]
 """
 
 import argparse
@@ -99,32 +101,112 @@ def srgb(x):
     return np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
 
 
+def srgb_inv(y):
+    y = np.asarray(y, dtype=float)
+    return np.where(y <= 0.04045, y / 12.92, ((y + 0.055) / 1.055) ** 2.4)
+
+
+# Phone camera seen through the app (Chrome, fixed exposure). All "linear" values are camera linear
+# units: 1.0 = white clipping of the sRGB output. Conservative choices are marked (c).
 CAMERA = dict(
-    fps=30.0, jitter_ms=1.5, drop_prob=0.01, exposure_ms=8.0,
-    n_pix=256, pix_noise=1.2, pix_gain_spread=0.2, frame_noise=0.001,
-    ambient=3e-4,            # ambient light in camera linear units at the short exposure
-    tone=(1.12, 1.04, 1.0),  # extra tone curve exponent on top of sRGB, per camera channel R, G, B
+    fps=30.0, jitter_ms=1.5, drop_prob=0.01,
+    max_exposure_ms=33.0,        # one frame at 30 fps; the 8x pass gets the rest from ISO
+    min_exposure_ms=4.0,         # aux PWM is 250 Hz: exposure times are multiples of 4 ms
+    # sensor and noise
+    e_full=3000.0,               # photo-electrons per sensor pixel at linear 1.0 and base ISO (small phone pixel)
+    read_e=3.0,                  # read noise, electrons per sensor pixel
+    binning=20,                  # sensor pixels averaged into one 128 x 128 work pixel of the app
+    n_pix=256,                   # (c) simulated work pixels per frame (the app averages 16384):
+                                 #     per-frame noise of the region mean is 8x higher than in the app
+    pix_gain_spread=0.2,         # uneven spot / vignetting over the region: +-20 % (uniform)
+    frame_noise_rel=0.002,       # (c) light / ISP fluctuation common to the whole frame, 0.2 % rms
+    frame_noise_abs=0.03,        # (c) black level jitter of the region mean, counts rms
+    black_offset=3e-4,           # (c) the ISP subtracts slightly too much black: linear values below
+                                 #     this clip to 0 (~1 count crushed near black)
+    ambient=2e-4,                # dark room: stray light, relative to the preview light
+    tone=(1.12, 1.04, 1.0),      # tone curve per channel: sRGB ** tone (channels differ)
     channel_gain=(0.85, 1.0, 0.9),
     # aux LEDs (columns r, g, b) seen by the camera channels (rows R, G, B)
     aux_mix=((1.0, 0.03, 0.0), (0.06, 1.0, 0.02), (0.02, 0.25, 1.0)),
-    long_factor=8.0,         # the app's long pass: 8 x the short exposure
-    ae_s=3.0,                # the app's auto exposure during the preview, then locked
+    led_vs_green=(0.7, 1.0, 0.7),  # (c) camera signal per mA of the red / green / blue LED in its own
+                                   #     channel, relative to green
+    # the app
+    ae_target=200.0,             # auto exposure on the preview: channel mean ~200/255 ...
+    ae_sat_max=0.001,            # ... with < 0.1 % saturated pixels
+    long_factor=8.0,             # 8x pass
+    ae_s=3.0,                    # auto exposure during the preview, then locked
     ae_steps=(3.0, 2.0, 1.4, 1.1),   # exposure multipliers before the lock (waiting, then AE steps)
 )
 
-# camera linear value of 1 light unit at the short exposure (the app exposes the preview to ~200/255)
-GAIN = {"aux": 0.36, "main": 0.58 / (123.0 * 19.6)}
+# Light levels: the app's auto exposure normalizes the signal (preview at ~200/255), so the geometry
+# mainly decides which exposure time and ISO that takes, i.e. how many photo-electrons stand behind
+# one count (shot noise), and whether the 8x pass is possible.
+SCENARIOS = {
+    "card": dict(
+        description="aux LED shining on a white card from ~3 cm, phone ~15 cm away: about 100 cd/m2; "
+                    "the 1x pass needs ISO ~400 at 8 ms",
+        iso_gain=4.0, exposure_ms=8.0),
+    "diffuser": dict(
+        description="paper diffuser directly on the light head, filmed from the front: tens of times "
+                    "more luminance; the 1x pass runs at base ISO and the shortest exposure (4 ms)",
+        iso_gain=1.0, exposure_ms=4.0),
+    "wall": dict(
+        description="main LED (ramp level 51 preview) on a white card / wall ~0.5-1 m away: "
+                    "base ISO at 4 ms",
+        iso_gain=1.0, exposure_ms=4.0),
+}
+DEFAULT_SCENARIO = {"aux": "card", "main": "wall"}
+
+PASS_NAMES = {"short": "1x", "long": "8x", "1x": "1x", "8x": "8x"}
 
 
-def make_recording(seq, exposure_gain=None, exposure="short", tick_hz=62.8, rate_drift=0.003,
-                   lead_s=3.7, tail_s=2.0, t_origin_ms=123456.789, truth=TRUTH, camera=CAMERA,
+def camera_light(seq, truth, cam):
+    """per step: light seen by the camera channels R, G, B (before exposure)"""
+    L = np.array([step_light(s, truth) for s in seq["steps"]])
+    if seq["name"] == "aux":
+        L = L * np.array(cam["led_vs_green"])[None, :]
+        L = L @ np.array(cam["aux_mix"]).T
+    return L * np.array(cam["channel_gain"])[None, :]
+
+
+def tone_curve(x, cam):
+    """camera linear -> sRGB 0..255 per channel (with the black offset)"""
+    bo = cam["black_offset"]
+    xx = np.clip((x - bo) / (1 - bo), 0, 1)
+    return 255 * np.power(srgb(xx), np.array(cam["tone"]))
+
+
+def auto_exposure(seq, L, pix_gain, cam):
+    """gain (camera linear per light unit) the app's auto exposure settles on: preview mean at the
+    target in the AE channel (aux: G, main: the brightest), lowered until < 0.1 % pixels saturate"""
+    prev = [i for i, s in enumerate(seq["steps"]) if s["block"] == "preview"]
+    Lp = L[prev[0]]
+    ch = 1 if seq["name"] == "aux" else int(np.argmax(Lp))
+    amb = cam["ambient"] * Lp[ch]
+    target = srgb_inv(cam["ae_target"] / 255) ** (1 / cam["tone"][ch])
+    gain = (target * (1 - cam["black_offset"]) + cam["black_offset"]) / Lp[ch]
+    for _ in range(60):
+        x = (Lp[None, :] + amb) * pix_gain[:, None] * gain
+        if (tone_curve(x, cam) >= 250).any(axis=1).mean() <= cam["ae_sat_max"]:
+            break
+        gain *= 0.97
+    return gain, amb, ch
+
+
+def make_recording(seq, exposure="1x", scenario=None, tick_hz=62.8, rate_drift=0.003,
+                   lead_s=3.7, tail_s=2.0, t_origin_ms=123456.789, truth=TRUTH, camera=None,
                    seed=0, label=None):
+    """one pass of the app. exposure: "1x" / "8x" (or "short" / "long")"""
     rng = np.random.default_rng(seed)
-    cam = dict(camera)
-    factor = cam["long_factor"] if exposure == "long" else 1.0
-    if exposure_gain is None:
-        exposure_gain = GAIN[seq["name"]] * factor
-    ambient = cam["ambient"] * exposure_gain / GAIN[seq["name"]]
+    kind = PASS_NAMES[exposure]
+    scenario = scenario or DEFAULT_SCENARIO[seq["name"]]
+    cam = dict(CAMERA, **(camera or {}))
+    sc = SCENARIOS[scenario]
+    factor = cam["long_factor"] if kind == "8x" else 1.0
+
+    # exposure time and ISO of this pass (8x: exposure time first, up to one frame, then ISO)
+    exp_ms = min(sc["exposure_ms"] * factor, cam["max_exposure_ms"])
+    iso_gain = sc["iso_gain"] * sc["exposure_ms"] * factor / exp_ms
 
     # clock: tick k starts at time T[k] (s, relative to tick 0), rate drifts linearly.
     # Before tick 0 the firmware waits start_wait_ticks in the dark; the recording starts lead_s
@@ -134,14 +216,15 @@ def make_recording(seq, exposure_gain=None, exposure="short", tick_hz=62.8, rate
     rate = tick_hz * (1 + rate_drift * k / total)
     T = np.concatenate([[0.0], np.cumsum(1.0 / rate[:-1])])
 
-    # light per step, with slow LED drift; light before and after the sequence: dark
+    # light per step and camera channel, with slow LED drift; dark before and after the sequence
     steps = seq["steps"]
-    L = np.array([step_light(s, truth) for s in steps])
-    if seq["name"] == "aux":    # LED outputs -> camera channels
-        L = L @ np.array(cam["aux_mix"]).T
+    L = camera_light(seq, truth, cam)
     t_start = np.array([T[s["start_tick"]] for s in steps])
     t_end = np.array([T[s["start_tick"] + s["ticks"]] for s in steps])
     drift = 1 + truth["led_drift"] * (0.5 * (t_start + t_end)) / T[-1]
+    pix_gain = 1 + cam["pix_gain_spread"] * (rng.random(cam["n_pix"]) * 2 - 1)
+    gain1, amb, ae_ch = auto_exposure(seq, L, pix_gain, cam)
+    gain = gain1 * factor
     L = L * drift[:, None]
 
     # cumulative light integral at step boundaries (piecewise linear in time)
@@ -159,10 +242,9 @@ def make_recording(seq, exposure_gain=None, exposure="short", tick_hz=62.8, rate
     keep = rng.random(n) > cam["drop_prob"]
     keep[n // 3:n // 3 + 4] = False      # one burst of dropped frames
     tf = np.sort(tf[keep])
-    te = cam["exposure_ms"] / 1000
+    te = exp_ms / 1000
     light = (integral(tf) - integral(tf - te)) / te      # mean light over the exposure window
-
-    light = light * (1 + rng.normal(0, cam["frame_noise"], (len(tf), 1)))
+    light = light * (1 + rng.normal(0, cam["frame_noise_rel"], (len(tf), 1)))
 
     # the app: fixed exposure while waiting, its own auto exposure from the preview start, then locked
     t_lock = cam["ae_s"]
@@ -170,54 +252,54 @@ def make_recording(seq, exposure_gain=None, exposure="short", tick_hz=62.8, rate
     n_ae = len(ae) - 1
     step_t = [0.0] + [t_lock * (j + 1) / (n_ae + 1) for j in range(n_ae)]
     mult = np.ones(len(tf))
-    for j, (t_from, m) in enumerate(zip([-1e9] + step_t[1:], ae)):
+    for t_from, m in zip([-1e9] + step_t[1:], ae):
         mult[(tf >= t_from) & (tf < t_lock)] = m
-    gain = exposure_gain * mult
     i_lock = np.searchsorted(tf, t_lock)
     t_lock_ms = float(t_origin_ms + tf[min(i_lock + 3, len(tf) - 1)] * 1000)  # last AE measurement
     ae_log = [dict(t=round(float(t_origin_ms + (tt + 0.2) * 1000), 3), phase="ae",
-                   exposureTime=round(cam["exposure_ms"] * 10 * m), iso=None, mean=None,
-                   sat=None, channel="g") for tt, m in zip(step_t, ae[1:])]
-    ae_log.append(dict(t=round(t_lock_ms, 3), phase="long" if exposure == "long" else "final",
-                       exposureTime=cam["exposure_ms"] * 10 * factor, iso=None, mean=None, sat=None,
-                       channel="g"))
+                   exposureTime=round(sc["exposure_ms"] * 10 * m), iso=None, mean=None, sat=None,
+                   channel="rgb"[ae_ch]) for tt, m in zip(step_t, ae[1:])]
+    ae_log.append(dict(t=round(t_lock_ms, 3), phase="long" if kind == "8x" else "final",
+                       exposureTime=exp_ms * 10, iso=round(100 * iso_gain), mean=None, sat=None,
+                       channel="rgb"[ae_ch]))
     changes = [dict(t=round(float(t_origin_ms + tt * 1000), 3), settings={"exposureTime": m})
                for tt, m in zip(step_t + [t_lock], list(ae[1:]) + [1.0])]
     preview_start = float(t_origin_ms + tf[np.searchsorted(tf, 0.0)] * 1000)
 
-    tone = np.array(cam["tone"])
-    cgain = np.array(cam["channel_gain"])
-    pix_gain = 1 + cam["pix_gain_spread"] * (rng.random(cam["n_pix"]) * 2 - 1)
+    # per work pixel: shot and read noise in camera linear units (electrons behind linear 1.0)
+    e_lin = cam["e_full"] * cam["binning"] / iso_gain
+    read_lin = cam["read_e"] * np.sqrt(cam["binning"]) / e_lin
     out = np.zeros((len(tf), 3))
     sat = np.zeros(len(tf))
     for j0 in range(0, len(tf), 512):
-        g = gain[j0:j0 + 512, None, None]
-        lin = light[j0:j0 + 512, None, :] * pix_gain[None, :, None] * g * cgain + ambient * g / exposure_gain
-        y = 255 * np.power(srgb(np.minimum(lin, 1.0)), tone)
-        y = np.clip(np.round(y + rng.normal(0, cam["pix_noise"], y.shape)), 0, 255)
+        g = (gain * mult[j0:j0 + 512])[:, None, None]
+        x = (light[j0:j0 + 512, None, :] + amb) * pix_gain[None, :, None] * g
+        x = x + rng.normal(0, 1, x.shape) * np.sqrt(np.maximum(x, 0) / e_lin + read_lin ** 2)
+        y = np.clip(np.round(tone_curve(x, cam)), 0, 255)
         out[j0:j0 + 512] = y.mean(axis=1)
         sat[j0:j0 + 512] = (y >= 250).any(axis=2).mean(axis=1)
+    out = np.clip(out + rng.normal(0, cam["frame_noise_abs"], out.shape), 0, 255)
 
     t_ms = t_origin_ms + tf * 1000
     return {
         "format": "anduril-cal-recording", "version": 1,
-        "label": label or f"synth-{seq['name']}",
+        "label": label or f"synth-{seq['name']}-{scenario}",
         "startedAt": "2026-01-01T00:00:00.000Z", "userAgent": "synth.py",
+        "sequence": seq["name"], "pass": kind, "channel": "rgb"[ae_ch], "exposureFactor": factor,
+        "previewStartT": round(preview_start, 3), "aeLog": ae_log, "aeConverged": True,
+        "lockedSettings": {"exposureMode": "manual", "exposureTime": exp_ms * 10, "iso": round(100 * iso_gain)},
+        "stopReason": "complete", "notes": [],
         "video": {"width": 1920, "height": 1080}, "roi": {"x": 660, "y": 240, "w": 600, "h": 600},
         "workSize": 128, "timeUnit": "ms", "capabilities": {},
-        "sequence": seq["name"], "pass": f"{factor:g}x", "channel": "g", "exposureFactor": factor,
-        "previewStartT": round(preview_start, 3), "aeLog": ae_log, "aeConverged": True,
-        "lockedSettings": {"exposureMode": "manual", "exposureTime": cam["exposure_ms"] * 10 * factor},
-        "stopReason": "complete", "notes": [],
         "settingsStart": {"exposureMode": "continuous"},
-        "settingsEnd": {"exposureMode": "manual", "exposureTime": cam["exposure_ms"] * 10 * factor},
+        "settingsEnd": {"exposureMode": "manual", "exposureTime": exp_ms * 10, "iso": round(100 * iso_gain)},
         "settingChanges": changes,
         "samples": {"t": np.round(t_ms, 3).tolist(), "frame": list(range(len(tf))),
                     "r": np.round(out[:, 0], 3).tolist(), "g": np.round(out[:, 1], 3).tolist(),
                     "b": np.round(out[:, 2], 3).tolist(), "sat": np.round(sat, 4).tolist()},
-        "synth": {"tick_hz": tick_hz, "rate_drift": rate_drift, "lead_s": lead_s,
-                  "t0_ms": t_origin_ms + 0.0, "exposure_gain": exposure_gain, "seed": seed,
-                  "t_lock_ms": t_lock_ms},
+        "synth": {"tick_hz": tick_hz, "rate_drift": rate_drift, "lead_s": lead_s, "scenario": scenario,
+                  "t0_ms": t_origin_ms + 0.0, "exposure_ms": exp_ms, "iso_gain": iso_gain,
+                  "gain": gain, "seed": seed, "t_lock_ms": t_lock_ms},
     }
 
 
@@ -225,12 +307,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sequence")
     ap.add_argument("out")
-    ap.add_argument("--exposure", choices=["short", "long"], default="short")
+    ap.add_argument("--exposure", choices=["1x", "8x", "short", "long"], default="1x")
+    ap.add_argument("--scenario", choices=sorted(SCENARIOS), help="light / camera geometry "
+                    "(default: card for aux, wall for main)")
     ap.add_argument("--tick-hz", type=float, default=62.8)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     seq = json.loads(pathlib.Path(a.sequence).read_text())
-    rec = make_recording(seq, exposure=a.exposure, tick_hz=a.tick_hz, seed=a.seed)
+    rec = make_recording(seq, exposure=a.exposure, scenario=a.scenario, tick_hz=a.tick_hz, seed=a.seed)
     pathlib.Path(a.out).write_text(json.dumps(rec))
     print(f"{a.out}: {len(rec['samples']['t'])} frames")
 

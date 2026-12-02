@@ -39,9 +39,44 @@ Synthetic recordings and tests:
 
 ```bash
 cd analysis
-uv run synth.py ../sequences/aux.json /tmp/aux-short.json --exposure short
+uv run synth.py ../sequences/aux.json /tmp/aux-1x.json --exposure 1x --scenario card
 uv run pytest
 ```
+
+## Synthetic data and the requirements test
+
+`synth.py` plays a sequence through a model of the light, the phone camera and the app
+(`synth.CAMERA`, `synth.SCENARIOS`; conservative choices are marked "(c)" there):
+
+- the app's auto exposure puts the preview at ~200/255 (aux: G channel; main: brightest channel)
+  with < 0.1 % saturated pixels, then locks; the 8× pass multiplies the exposure time up to one
+  frame (33 ms), the rest by ISO;
+- per work pixel: photon shot noise (3000 e⁻ per sensor pixel at full scale and base ISO, 20 sensor
+  pixels per work pixel) and read noise (3 e⁻), ±20 % uneven illumination, black level crushed by
+  ~1 count, sRGB tone curve with a different exponent per channel (R 1.12, G 1.04, B 1.0), 8 bit;
+  only 256 work pixels are simulated (the app averages 16384: per-frame noise 8× too high, (c)),
+  plus 0.2 % frame-wide light noise and 0.03 counts black level jitter;
+- red and blue LEDs give 0.7× the camera signal per mA of green (c); LED drift −1 % over a run;
+  MCU clock ±5 % with drift; dropped frames, time stamp jitter.
+
+Scenarios (signal levels above dark, counts 0…255, from one simulated run):
+
+| scenario | pass | exposure | dark noise / frame | green ruler q=1 | red dim ruler q=1 | red exp p=2 | red exp p=24 |
+|---|---|---|---|---|---|---|---|
+| `card`: aux LED on a white card ~3 cm away (~100 cd/m²) | 1× | 8 ms, ISO 400 | 0.11 | 2.9 | 0.4 | 0.3 | 0.8 |
+| | 8× | 33 ms, ISO ~780 | 0.16 | 23 | 5.2 | 5.0 | 10 |
+| `diffuser`: paper diffuser on the light head | 1× | 4 ms, ISO 100 | 0.07 | 3.5 | 0.3 | 0.3 | 0.9 |
+| | 8× | 32 ms, ISO 100 | 0.06 | 25 | 6.4 | 6.0 | 11 |
+
+| scenario | pass | exposure | dark noise / frame | level 1 | level 6 | level 53 |
+|---|---|---|---|---|---|---|
+| `wall`: main LED on a white card / wall | 1× | 4 ms, ISO 100 | 0.09 | 0.1 | 11 | 214 |
+| | 8× | 32 ms, ISO 100 | 0.03 | 2.4 | 46 | saturated |
+
+`tests/test_requirements.py` plays the real `sequences/*.json` (1× + 8× pass, 5 seeds, random clock
+error, drift and start) per scenario through `run.analyze_files` and checks docs/REQUIREMENTS.md.
+`uv run python tests/test_requirements.py` prints the table (worst sigma over the seeds, margin);
+`uv run pytest -m "not requirements"` runs the other tests only.
 
 ## Method
 
@@ -55,9 +90,10 @@ uv run pytest
 2. **Segmentation.** Every step is measured in one camera channel: aux steps driving one LED (from
    CUR, not from block names) in the channel of that color, main steps in the main channel. Each
    channel has its own dark level and camera response. Only frames after the exposure lock, only the
-   middle 60 % of every step; 20 % trimmed mean per step. The standard
+   middle 60 % of every step; 20 % trimmed mean per step. Dark level: a smooth fit over all DARK
+   steps (interpolation if the dark level varies more than that). The standard
    error uses the step's own frame spread, shrunk towards the typical spread of steps at the same
-   level. Dark level: DARK steps, interpolated in time, subtracted.
+   level. The dark level is subtracted.
 3. **Camera response** (per recording and camera channel, from the recording itself). Ruler steps
    have light ∝ a known setting: aux linear PWM q (grouped per block, IMAX, LED and CUR), main DAC
    within one power path and Vref (paths 1 and 2; path 3 has an offset). Units: green = linear PWM q

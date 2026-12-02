@@ -19,7 +19,7 @@ def check(seq, rec, tol_ms=8.0):
     model, info = find_timing(Recording(rec), seq, "g")
     T = true_times(seq, rec)
     # frame time stamps mark the end of the exposure: the fitted times lag by half an exposure
-    err = model.t(np.arange(len(T))) - T - synth.CAMERA["exposure_ms"] / 2
+    err = model.t(np.arange(len(T))) - T - rec["synth"]["exposure_ms"] / 2
     assert np.abs(err).max() < tol_ms, (np.abs(err).max(), info)
     true_mean_rate = seq["total_ticks"] * 1000 / (T[-1] - T[0])
     assert model.rate_hz() == pytest.approx(true_mean_rate, rel=1e-4)
@@ -35,12 +35,12 @@ def test_short_and_long_exposure(seq_aux, seq_main, aux_recs, main_recs):
 @pytest.mark.parametrize("tick_hz,drift", [(61.0, 0.0), (66.9, -0.004), (64.0, 0.01)])
 def test_clock_range(seq_main, tick_hz, drift):
     """the MCU clock may be off by up to +-5 % and drift"""
-    rec = synth.make_recording(seq_main, exposure="short", tick_hz=tick_hz, rate_drift=drift,
+    rec = synth.make_recording(seq_main, exposure="1x", tick_hz=tick_hz, rate_drift=drift,
                                lead_s=9.1, seed=5)
     model, _ = check(seq_main, rec)
     assert model.rate_hz(seq_main["total_ticks"]) / model.rate_hz(0) - 1 == pytest.approx(drift, abs=5e-4)
 
 
 def test_recording_starts_during_start_wait(seq_aux):
-    rec = synth.make_recording(seq_aux, exposure="long", lead_s=0.6, seed=8)
+    rec = synth.make_recording(seq_aux, exposure="8x", lead_s=0.6, seed=8)
     check(seq_aux, rec)

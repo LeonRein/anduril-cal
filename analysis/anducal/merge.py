@@ -54,19 +54,31 @@ def _stitch(series_pts, ref):
 
 
 def _combine_points(entries):
-    """entries: list of (label, {p: point}, scale, scale_sigma) -> {p: merged point}"""
+    """entries: list of (label, {p: point}, scale, scale_sigma, extra_corr_rel) -> {p: merged point}.
+    The correlated part of the sources (normalization, response curve, and for scaled series the
+    reference they were scaled onto) does not average out: the combined sigma keeps it,
+    sigma^2 = sigma_combined^2 + corr^2 (1 - 1/n), corr = the smallest correlated part."""
     out = {}
-    ps = sorted({p for _, pts, _, _ in entries for p in pts})
+    ps = sorted({p for e in entries for p in e[1]})
     for p in ps:
-        ests, labs = [], []
-        for lab, pts, sc, ss in entries:
+        ests, labs, corr = [], [], []
+        for lab, pts, sc, ss, xc in entries:
             q = pts.get(p)
             if q is None or not q["valid"] or sc is None:
                 continue
-            ests.append(estimate(q["f"] * sc, np.hypot(q["sigma"] * sc, q["f"] * sc * ss)))
+            f = q["f"] * sc
+            c = np.sqrt((q.get("sigma_corr") or 0.0) ** 2 / q["f"] ** 2 + ss ** 2 + xc ** 2)
+            ests.append(estimate(f, np.sqrt((q["sigma"] * sc) ** 2 + (f * ss) ** 2 + (f * xc) ** 2)))
             labs.append(lab)
+            corr.append(c)
         e = combine(ests, labs)
-        out[p] = dict(p=p, f=e["value"], sigma=e["sigma"], valid=e["valid"], sources=e["sources"])
+        if e["valid"]:
+            n = len(e["sources"])
+            c = min(cc for cc, lab in zip(corr, labs) if lab in e["sources"])
+            e["sigma"] = float(np.sqrt(e["sigma"] ** 2 + (c * e["value"]) ** 2 * (1 - 1 / n)))
+            e["sigma_corr"] = float(c * e["value"])
+        out[p] = dict(p=p, f=e["value"], sigma=e["sigma"], sigma_corr=e.get("sigma_corr"),
+                      valid=e["valid"], sources=e["sources"])
     return out
 
 
@@ -87,30 +99,35 @@ def merge_exp_curve(analyses, labels):
     for led in {s["led"] for s in series}:
         anchored = [s for s in series if s["anchored"] and s["led"] == led]
         if anchored:
-            refs[led] = _combine_points([(s["label"], s["pts"], 1.0, 0.0) for s in anchored])
+            refs[led] = _combine_points([(s["label"], s["pts"], 1.0, 0.0, 0.0) for s in anchored])
     for s in series:
         if s["anchored"]:
-            s.update(scale=1.0, scale_sigma=0.0, n_overlap=None, stitched=False)
+            s.update(scale=1.0, scale_sigma=0.0, n_overlap=None, stitched=False, inherited_corr=0.0)
             continue
         sc, ss, n = _stitch(s["pts"], refs[s["led"]]) if s["led"] in refs else (None, None, 0)
+        if sc is not None:
+            # a scaled series inherits the reference's correlated error (in the overlap)
+            rc = [q["sigma_corr"] / q["f"] for p, q in refs[s["led"]].items()
+                  if q["valid"] and q.get("sigma_corr") and s["pts"].get(p, {}).get("valid")]
+            s["inherited_corr"] = float(np.median(rc)) if rc else 0.0
         if sc is None:
             # still normalized by its own linear ruler: usable, but slow drift is not corrected
-            s.update(scale=1.0, scale_sigma=0.0, n_overlap=n, stitched=False)
+            s.update(scale=1.0, scale_sigma=0.0, n_overlap=n, stitched=False, inherited_corr=0.0)
             if any(q["valid"] for q in s["pts"].values()):
                 notes.append(f"{s['label']}: normalized by its own linear ruler (no anchored series of this "
                              "LED to scale it onto; slow drift between ruler and exp steps not corrected)")
         else:
             s.update(scale=sc, scale_sigma=ss, n_overlap=n, stitched=True)
-    merged = _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"]) for s in series])
+    merged = _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"], s["inherited_corr"])
+                              for s in series])
     points = [merged[p] for p in sorted(merged)]
 
     # same curve for all LEDs? per-LED curves and their ratio in the overlap
     leds = sorted({s["led"] for s in series})
-    per_led = {led: _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"])
+    per_led = {led: _combine_points([(s["label"], s["pts"], s["scale"], s["scale_sigma"], s["inherited_corr"])
                                      for s in series if s["led"] == led]) for led in leds}
-    led_check = None
-    if len(leds) >= 2 and "g" in leds:
-        other = [x for x in leds if x != "g"][0]
+    led_checks = []
+    for other in [x for x in leds if x != "g"] if "g" in leds else []:
         rows = []
         for p in sorted(per_led[other]):
             a_, b_ = per_led[other][p], per_led["g"].get(p)
@@ -118,22 +135,28 @@ def merge_exp_curve(analyses, labels):
                 r = a_["f"] / b_["f"]
                 sr = r * np.hypot(a_["sigma"] / a_["f"], b_["sigma"] / b_["f"])
                 rows.append(dict(p=p, ratio=float(r), sigma=float(sr)))
-        if rows:
-            r = np.array([x["ratio"] for x in rows])
-            sr = np.array([x["sigma"] for x in rows])
-            w = 1 / sr ** 2
-            m = float(np.sum(w * r) / w.sum())
-            chi2 = float(np.sum(((r - m) / sr) ** 2) / max(len(r) - 1, 1))
-            led_check = dict(leds=f"{other}/g", n=len(rows), p_range=[rows[0]["p"], rows[-1]["p"]],
-                             mean_ratio=m, sigma=float(1 / np.sqrt(w.sum()) * np.sqrt(max(chi2, 1))),
-                             chi2_reduced=chi2, points=rows)
-        else:
+        if not rows:
             notes.append(f"no overlap between the {other} and g exp curves: the same-curve assumption "
                          "could not be checked")
+            continue
+        r = np.array([x["ratio"] for x in rows])
+        sr = np.array([x["sigma"] for x in rows])
+        w = 1 / sr ** 2
+        m = float(np.sum(w * r) / w.sum())
+        chi2 = float(np.sum(((r - m) / sr) ** 2) / max(len(r) - 1, 1))
+        stat = float(1 / np.sqrt(w.sum()) * np.sqrt(max(chi2, 1)))
+        # the correlated parts (normalization, response curve) do not average over the points
+        corr = [float(np.median([per_led[x][q["p"]]["sigma_corr"] / per_led[x][q["p"]]["f"] for q in rows
+                                 if per_led[x][q["p"]].get("sigma_corr") is not None] or [0.0]))
+                for x in (other, "g")]
+        led_checks.append(dict(leds=f"{other}/g", n=len(rows), p_range=[rows[0]["p"], rows[-1]["p"]],
+                               mean_ratio=m, sigma=float(np.sqrt(stat ** 2 + corr[0] ** 2 + corr[1] ** 2)),
+                               sigma_statistical=stat, chi2_reduced=chi2, points=rows))
+    led_check = next((c for c in led_checks if c["leds"] == "r/g"), led_checks[0] if led_checks else None)
     model_info, preds, chosen = fit_models(points)
     key = key_values(merged, model_info, preds, chosen)
     return dict(series=[{k: v for k, v in s.items() if k != "pts"} for s in series], points=points,
-                led_check=led_check, model=model_info, key_values=key, notes=notes)
+                led_check=led_check, led_checks=led_checks, model=model_info, key_values=key, notes=notes)
 
 
 def key_values(merged, model_info, preds, chosen, key_p=KEY_P):
@@ -175,6 +198,10 @@ def merge_aux(analyses, labels):
                              q_match=combine([r["ranges"][k]["q_match"] for r in R], labels),
                              nominal=R[0]["ranges"][k]["nominal"])
                      for k in R[0]["ranges"]}
+    # PWM ruler vs CUR ruler: s(c)/s(15) / (c/15) per CUR value, best recordings combined
+    cs = sorted({c["c"] for r in R for c in r["cur_linearity"]})
+    out["cur_linearity"] = [dict(c=c, **combine([next((x for x in r["cur_linearity"] if x["c"] == c), None)
+                                                  for r in R], labels)) for c in cs]
     return out
 
 

@@ -39,21 +39,27 @@ def main(argv=None):
     ap.add_argument("--no-drift", action="store_true", help="assume a constant tick rate (no linear drift)")
     a = ap.parse_args(argv)
 
-    seq = load_sequence(a.sequence)
-    analyses = []
-    for f in a.recordings:
-        rec = Recording.load(f)
-        an = analyze_recording(rec, seq, channel=a.channel, quadratic=not a.no_drift)
-        t = an["timing"]
-        print(f"{f}: tick rate {t['rate_hz']:.4f} Hz ({t['rate_start_hz']:.4f} -> {t['rate_end_hz']:.4f}), "
-              f"timing rms {t.get('residual_rms_ms', float('nan')):.1f} ms, "
-              f"{an['n_saturated_steps']} saturated steps")
-        for w in an["warnings"]:
-            print(f"  warning: {w}")
-        analyses.append(an)
-    merged = merge(seq, analyses)
+    seq, analyses, merged = analyze_files(a.recordings, a.sequence, a.channel, not a.no_drift, verbose=True)
     for p in write_all(seq, analyses, a.recordings, merged, a.out, a.name or seq["name"]):
         print(f"wrote {p}")
+
+
+def analyze_files(files, sequence, channel=None, drift=True, verbose=False):
+    """the whole analysis without the output files: (sequence, per-recording analyses, merged)"""
+    seq = load_sequence(sequence)
+    analyses = []
+    for f in files:
+        rec = Recording.load(f)
+        an = analyze_recording(rec, seq, channel=channel, quadratic=drift)
+        if verbose:
+            t = an["timing"]
+            print(f"{f}: tick rate {t['rate_hz']:.4f} Hz ({t['rate_start_hz']:.4f} -> {t['rate_end_hz']:.4f}), "
+                  f"timing rms {t.get('residual_rms_ms', float('nan')):.1f} ms, "
+                  f"{an['n_saturated_steps']} saturated steps")
+            for w in an["warnings"]:
+                print(f"  warning: {w}")
+        analyses.append(an)
+    return seq, analyses, merge(seq, analyses)
 
 
 if __name__ == "__main__":

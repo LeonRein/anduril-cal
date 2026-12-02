@@ -4,7 +4,7 @@
  "name": "main",
  "tick_hz_nominal": 64,
  "start_wait_ticks": 128,
- "total_ticks": 15694,
+ "total_ticks": 15979,
  "steps": [
   {
    "kind": 2,
@@ -8601,7 +8601,7 @@
   },
   {
    "kind": 2,
-   "ticks": 19,
+   "ticks": 76,
    "block": "ramp",
    "tag": "level",
    "path": 1,
@@ -8613,7 +8613,7 @@
   },
   {
    "kind": 2,
-   "ticks": 19,
+   "ticks": 76,
    "block": "ramp",
    "tag": "level",
    "path": 1,
@@ -8621,11 +8621,11 @@
    "dac": 359,
    "level": 2,
    "index": 722,
-   "start_tick": 14486
+   "start_tick": 14543
   },
   {
    "kind": 2,
-   "ticks": 19,
+   "ticks": 76,
    "block": "ramp",
    "tag": "level",
    "path": 1,
@@ -8633,11 +8633,11 @@
    "dac": 790,
    "level": 3,
    "index": 723,
-   "start_tick": 14505
+   "start_tick": 14619
   },
   {
    "kind": 2,
-   "ticks": 19,
+   "ticks": 76,
    "block": "ramp",
    "tag": "level",
    "path": 1,
@@ -8645,11 +8645,11 @@
    "dac": 588,
    "level": 4,
    "index": 724,
-   "start_tick": 14524
+   "start_tick": 14695
   },
   {
    "kind": 2,
-   "ticks": 19,
+   "ticks": 76,
    "block": "ramp",
    "tag": "level",
    "path": 1,
@@ -8657,7 +8657,7 @@
    "dac": 1023,
    "level": 5,
    "index": 725,
-   "start_tick": 14543
+   "start_tick": 14771
   },
   {
    "kind": 2,
@@ -8669,7 +8669,7 @@
    "dac": 17,
    "level": 6,
    "index": 726,
-   "start_tick": 14562
+   "start_tick": 14847
   },
   {
    "kind": 2,
@@ -8681,7 +8681,7 @@
    "dac": 21,
    "level": 7,
    "index": 727,
-   "start_tick": 14581
+   "start_tick": 14866
   },
   {
    "kind": 2,
@@ -8693,7 +8693,7 @@
    "dac": 25,
    "level": 8,
    "index": 728,
-   "start_tick": 14600
+   "start_tick": 14885
   },
   {
    "kind": 2,
@@ -8705,7 +8705,7 @@
    "dac": 30,
    "level": 9,
    "index": 729,
-   "start_tick": 14619
+   "start_tick": 14904
   },
   {
    "kind": 2,
@@ -8717,7 +8717,7 @@
    "dac": 36,
    "level": 10,
    "index": 730,
-   "start_tick": 14638
+   "start_tick": 14923
   },
   {
    "kind": 2,
@@ -8729,7 +8729,7 @@
    "dac": 42,
    "level": 11,
    "index": 731,
-   "start_tick": 14657
+   "start_tick": 14942
   },
   {
    "kind": 2,
@@ -8741,7 +8741,7 @@
    "dac": 49,
    "level": 12,
    "index": 732,
-   "start_tick": 14676
+   "start_tick": 14961
   },
   {
    "kind": 2,
@@ -8753,7 +8753,7 @@
    "dac": 58,
    "level": 13,
    "index": 733,
-   "start_tick": 14695
+   "start_tick": 14980
   },
   {
    "kind": 2,
@@ -8765,7 +8765,7 @@
    "dac": 67,
    "level": 14,
    "index": 734,
-   "start_tick": 14714
+   "start_tick": 14999
   },
   {
    "kind": 2,
@@ -8777,7 +8777,7 @@
    "dac": 77,
    "level": 15,
    "index": 735,
-   "start_tick": 14733
+   "start_tick": 15018
   },
   {
    "kind": 2,
@@ -8789,7 +8789,7 @@
    "dac": 88,
    "level": 16,
    "index": 736,
-   "start_tick": 14752
+   "start_tick": 15037
   },
   {
    "kind": 2,
@@ -8801,7 +8801,7 @@
    "dac": 100,
    "level": 17,
    "index": 737,
-   "start_tick": 14771
+   "start_tick": 15056
   },
   {
    "kind": 2,
@@ -8813,7 +8813,7 @@
    "dac": 114,
    "level": 18,
    "index": 738,
-   "start_tick": 14790
+   "start_tick": 15075
   },
   {
    "kind": 2,
@@ -8825,7 +8825,7 @@
    "dac": 130,
    "level": 19,
    "index": 739,
-   "start_tick": 14809
+   "start_tick": 15094
   },
   {
    "kind": 2,
@@ -8837,7 +8837,7 @@
    "dac": 147,
    "level": 20,
    "index": 740,
-   "start_tick": 14828
+   "start_tick": 15113
   },
   {
    "kind": 2,
@@ -8849,7 +8849,7 @@
    "dac": 166,
    "level": 21,
    "index": 741,
-   "start_tick": 14847
+   "start_tick": 15132
   },
   {
    "kind": 2,
@@ -8861,7 +8861,7 @@
    "dac": 186,
    "level": 22,
    "index": 742,
-   "start_tick": 14866
+   "start_tick": 15151
   },
   {
    "kind": 2,
@@ -8873,7 +8873,7 @@
    "dac": 209,
    "level": 23,
    "index": 743,
-   "start_tick": 14885
+   "start_tick": 15170
   },
   {
    "kind": 2,
@@ -8885,7 +8885,7 @@
    "dac": 234,
    "level": 24,
    "index": 744,
-   "start_tick": 14904
+   "start_tick": 15189
   },
   {
    "kind": 2,
@@ -8897,7 +8897,7 @@
    "dac": 262,
    "level": 25,
    "index": 745,
-   "start_tick": 14923
+   "start_tick": 15208
   },
   {
    "kind": 2,
@@ -8909,7 +8909,7 @@
    "dac": 292,
    "level": 26,
    "index": 746,
-   "start_tick": 14942
+   "start_tick": 15227
   },
   {
    "kind": 2,
@@ -8921,7 +8921,7 @@
    "dac": 325,
    "level": 27,
    "index": 747,
-   "start_tick": 14961
+   "start_tick": 15246
   },
   {
    "kind": 2,
@@ -8933,7 +8933,7 @@
    "dac": 361,
    "level": 28,
    "index": 748,
-   "start_tick": 14980
+   "start_tick": 15265
   },
   {
    "kind": 2,
@@ -8945,7 +8945,7 @@
    "dac": 400,
    "level": 29,
    "index": 749,
-   "start_tick": 14999
+   "start_tick": 15284
   },
   {
    "kind": 2,
@@ -8957,7 +8957,7 @@
    "dac": 442,
    "level": 30,
    "index": 750,
-   "start_tick": 15018
+   "start_tick": 15303
   },
   {
    "kind": 2,
@@ -8969,7 +8969,7 @@
    "dac": 488,
    "level": 31,
    "index": 751,
-   "start_tick": 15037
+   "start_tick": 15322
   },
   {
    "kind": 2,
@@ -8981,7 +8981,7 @@
    "dac": 538,
    "level": 32,
    "index": 752,
-   "start_tick": 15056
+   "start_tick": 15341
   },
   {
    "kind": 2,
@@ -8993,7 +8993,7 @@
    "dac": 593,
    "level": 33,
    "index": 753,
-   "start_tick": 15075
+   "start_tick": 15360
   },
   {
    "kind": 2,
@@ -9005,7 +9005,7 @@
    "dac": 652,
    "level": 34,
    "index": 754,
-   "start_tick": 15094
+   "start_tick": 15379
   },
   {
    "kind": 2,
@@ -9017,7 +9017,7 @@
    "dac": 715,
    "level": 35,
    "index": 755,
-   "start_tick": 15113
+   "start_tick": 15398
   },
   {
    "kind": 2,
@@ -9029,7 +9029,7 @@
    "dac": 784,
    "level": 36,
    "index": 756,
-   "start_tick": 15132
+   "start_tick": 15417
   },
   {
    "kind": 2,
@@ -9041,7 +9041,7 @@
    "dac": 858,
    "level": 37,
    "index": 757,
-   "start_tick": 15151
+   "start_tick": 15436
   },
   {
    "kind": 2,
@@ -9053,7 +9053,7 @@
    "dac": 938,
    "level": 38,
    "index": 758,
-   "start_tick": 15170
+   "start_tick": 15455
   },
   {
    "kind": 2,
@@ -9065,7 +9065,7 @@
    "dac": 419,
    "level": 39,
    "index": 759,
-   "start_tick": 15189
+   "start_tick": 15474
   },
   {
    "kind": 2,
@@ -9077,7 +9077,7 @@
    "dac": 457,
    "level": 40,
    "index": 760,
-   "start_tick": 15208
+   "start_tick": 15493
   },
   {
    "kind": 2,
@@ -9089,7 +9089,7 @@
    "dac": 497,
    "level": 41,
    "index": 761,
-   "start_tick": 15227
+   "start_tick": 15512
   },
   {
    "kind": 2,
@@ -9101,7 +9101,7 @@
    "dac": 541,
    "level": 42,
    "index": 762,
-   "start_tick": 15246
+   "start_tick": 15531
   },
   {
    "kind": 2,
@@ -9113,7 +9113,7 @@
    "dac": 588,
    "level": 43,
    "index": 763,
-   "start_tick": 15265
+   "start_tick": 15550
   },
   {
    "kind": 2,
@@ -9125,7 +9125,7 @@
    "dac": 638,
    "level": 44,
    "index": 764,
-   "start_tick": 15284
+   "start_tick": 15569
   },
   {
    "kind": 2,
@@ -9137,7 +9137,7 @@
    "dac": 692,
    "level": 45,
    "index": 765,
-   "start_tick": 15303
+   "start_tick": 15588
   },
   {
    "kind": 2,
@@ -9149,7 +9149,7 @@
    "dac": 750,
    "level": 46,
    "index": 766,
-   "start_tick": 15322
+   "start_tick": 15607
   },
   {
    "kind": 2,
@@ -9161,7 +9161,7 @@
    "dac": 811,
    "level": 47,
    "index": 767,
-   "start_tick": 15341
+   "start_tick": 15626
   },
   {
    "kind": 2,
@@ -9173,7 +9173,7 @@
    "dac": 876,
    "level": 48,
    "index": 768,
-   "start_tick": 15360
+   "start_tick": 15645
   },
   {
    "kind": 2,
@@ -9185,7 +9185,7 @@
    "dac": 946,
    "level": 49,
    "index": 769,
-   "start_tick": 15379
+   "start_tick": 15664
   },
   {
    "kind": 2,
@@ -9197,7 +9197,7 @@
    "dac": 1020,
    "level": 50,
    "index": 770,
-   "start_tick": 15398
+   "start_tick": 15683
   },
   {
    "kind": 2,
@@ -9209,7 +9209,7 @@
    "dac": 20,
    "level": 51,
    "index": 771,
-   "start_tick": 15417
+   "start_tick": 15702
   },
   {
    "kind": 2,
@@ -9221,7 +9221,7 @@
    "dac": 21,
    "level": 52,
    "index": 772,
-   "start_tick": 15436
+   "start_tick": 15721
   },
   {
    "kind": 2,
@@ -9233,7 +9233,7 @@
    "dac": 23,
    "level": 53,
    "index": 773,
-   "start_tick": 15455
+   "start_tick": 15740
   },
   {
    "kind": 1,
@@ -9241,7 +9241,7 @@
    "block": "ramp",
    "tag": "dark",
    "index": 774,
-   "start_tick": 15474
+   "start_tick": 15759
   },
   {
    "kind": 1,
@@ -9249,7 +9249,7 @@
    "block": "sync-end",
    "tag": "sync-dark",
    "index": 775,
-   "start_tick": 15506
+   "start_tick": 15791
   },
   {
    "kind": 2,
@@ -9261,7 +9261,7 @@
    "dac": 20,
    "flash": 0,
    "index": 776,
-   "start_tick": 15568
+   "start_tick": 15853
   },
   {
    "kind": 1,
@@ -9269,7 +9269,7 @@
    "block": "sync-end",
    "tag": "sync-off",
    "index": 777,
-   "start_tick": 15584
+   "start_tick": 15869
   },
   {
    "kind": 2,
@@ -9281,7 +9281,7 @@
    "dac": 20,
    "flash": 1,
    "index": 778,
-   "start_tick": 15600
+   "start_tick": 15885
   },
   {
    "kind": 1,
@@ -9289,7 +9289,7 @@
    "block": "sync-end",
    "tag": "sync-off",
    "index": 779,
-   "start_tick": 15616
+   "start_tick": 15901
   },
   {
    "kind": 1,
@@ -9297,7 +9297,7 @@
    "block": "sync-end",
    "tag": "sync-dark",
    "index": 780,
-   "start_tick": 15632
+   "start_tick": 15917
   }
  ]
 }

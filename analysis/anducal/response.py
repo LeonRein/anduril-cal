@@ -197,19 +197,21 @@ def ruler_groups(seq, step_mask=None):
 
 def point_valid(stats, i):
     dy = stats["signal"][i]
-    se = np.hypot(stats["sem"][i], stats["dark_sem"])
+    se = np.hypot(stats["sem"][i], stats["dark_sem"][i])
     return (stats["n"][i] >= 2 and not stats["saturated"][i] and np.isfinite(dy)
             and dy > MIN_SIGNAL and dy > MIN_SNR * se)
 
 
-def build_response(seq, stats, fit_drift=None, step_mask=None):
+def build_response(seq, stats, fit_drift=None, step_mask=None, extra_groups=None):
     """fit the camera response; returns (Curve, info with the ruler points per group).
     fit_drift (default: main sequence only, where ruler groups span several blocks): fit a common
     linear LED drift over the sequence; light values then refer to the sequence start.
-    step_mask: use only these steps (one camera channel)."""
+    step_mask: use only these steps (one camera channel). extra_groups: more ruler groups
+    {key: [(step index, x), ...]} (main: path 3 with x = DAC - fitted offset)."""
     if fit_drift is None:
         fit_drift = seq["name"] == "main"
     groups, primary = ruler_groups(seq, step_mask)
+    groups.update(extra_groups or {})
     if not groups:
         raise ValueError("no ruler steps for this camera channel")
     pts = {}
@@ -248,7 +250,7 @@ def build_response(seq, stats, fit_drift=None, step_mask=None):
             idx.append(i); x.append(xx); gid.append(g)
     idx = np.array(idx)
     dy = stats["signal"][idx]
-    se = np.hypot(stats["sem"][idx], stats["dark_sem"])
+    se = np.hypot(stats["sem"][idx], stats["dark_sem"][idx])
     tm = stats["t_mid"]
     tau = (tm[idx] - tm[0]) / (tm[-1] - tm[0]) if fit_drift else None
     curve, logc, logc_sig, chi2, drift = fit_curve(np.log(dy), np.log(np.array(x, dtype=float)), se / dy,
@@ -260,7 +262,7 @@ def build_response(seq, stats, fit_drift=None, step_mask=None):
         primary=list(primary), primary_used=list(primary_used),
         units_absolute=primary_used == primary,
         groups=[dict(key=list(k), scale=float(np.exp(logc[g])), scale_rel_sigma=float(logc_sig[g]),
-                     steps=[int(i) for i, _ in pts[k]], x=[int(v) for _, v in pts[k]],
+                     steps=[int(i) for i, _ in pts[k]], x=[float(v) for _, v in pts[k]],
                      dy=[float(stats["signal"][i]) for i, _ in pts[k]],
                      residual=[float(r) for r, gg in zip(res, gid) if gg == g])
                 for g, k in enumerate(order)],

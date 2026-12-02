@@ -19,3 +19,4 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["requirements: docs/REQUIREMENTS.md on the real sequences (deselect with -m 'not requirements')"]

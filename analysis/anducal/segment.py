@@ -91,8 +91,10 @@ def shrink_sem(stats, floor, prior_dof=4.0):
 
 
 def dark_level(seq, stats, t_mid):
-    """dark level as a function of time, interpolated between the DARK steps.
-    Returns (dark(t) callable, dark step indices used, typical dark standard error)."""
+    """dark level as a function of time from the DARK steps.
+    A smooth weighted fit (polynomial in time, degree up to 2) averages over all dark steps; if the
+    dark level varies more than that (stray light changing), the dark steps are interpolated instead.
+    Returns (dark(t), sigma(t), dark step indices used)."""
     idx = [i for i, s in enumerate(seq["steps"]) if s["kind"] == DARK and stats["n"][i] >= 2]
     if not idx:
         raise ValueError("no usable DARK steps")
@@ -102,12 +104,33 @@ def dark_level(seq, stats, t_mid):
     mad = 1.4826 * np.median(np.abs(d - med)) + 1e-3
     good = np.abs(d - med) < 6 * mad + 0.5
     idx = idx[good]
-    td, dd = t_mid[idx], stats["mean"][idx]
-    se = float(np.median(stats["sem"][idx][np.isfinite(stats["sem"][idx])])) if len(idx) else np.nan
+    td, dd, se = t_mid[idx], stats["mean"][idx], stats["sem"][idx]
+    t0, ts = td.mean(), max(np.ptp(td), 1.0)
+    best = None
+    for deg in range(0, min(2, len(idx) - 2) + 1):
+        A = np.vander((td - t0) / ts, deg + 1, increasing=True) / se[:, None]
+        coef, *_ = np.linalg.lstsq(A, dd / se, rcond=None)
+        chi2 = float(np.sum((A @ coef - dd / se) ** 2) / max(len(idx) - deg - 1, 1))
+        if best is None or chi2 < best[2] - 0.5:      # a higher degree only if clearly better
+            best = (deg, coef, chi2, np.linalg.inv(A.T @ A))
+    deg, coef, chi2, cov = best
+    if chi2 <= 3.0:
+        cov = cov * max(chi2, 1.0)
 
-    def dark(t):
-        return np.interp(t, td, dd)
-    return dark, idx, se
+        def dark(t):
+            V = np.vander((np.asarray(t, dtype=float) - t0) / ts, deg + 1, increasing=True)
+            return V @ coef
+
+        def sigma(t):
+            V = np.vander((np.asarray(t, dtype=float) - t0) / ts, deg + 1, increasing=True)
+            return np.sqrt(np.einsum("ij,jk,ik->i", V, cov, V))
+    else:
+        def dark(t):
+            return np.interp(t, td, dd)
+
+        def sigma(t):
+            return np.interp(t, td, se)
+    return dark, sigma, idx
 
 
 def segment(rec, seq, model, channel):
@@ -119,9 +142,9 @@ def segment(rec, seq, model, channel):
     st = window_stats(rec.t[m], v, lo, hi, rec.sat[m])
     floor = noise_floor(st)
     st["sem"] = shrink_sem(st, floor)
-    dark, dark_idx, dark_se = dark_level(seq, st, mid)
+    dark, dark_sigma, dark_idx = dark_level(seq, st, mid)
     st["dark"] = dark(mid)
-    st["dark_sem"] = dark_se
+    st["dark_sem"] = dark_sigma(mid)          # per step
     st["signal"] = st["mean"] - st["dark"]
     st["t_lo"], st["t_hi"], st["t_mid"] = lo, hi, mid
     st["saturated"] = st["sat"] > SAT_MAX

@@ -80,8 +80,7 @@ def exp_curve_md(ec):
     L.append("")
     for n in ec["notes"]:
         L.append(f"- {n}")
-    lc = ec.get("led_check")
-    if lc:
+    for lc in ec.get("led_checks") or []:
         L += ["", f"Same curve for all LEDs? f_{lc['leds'].split('/')[0]}(p) / f_g(p) over p "
                   f"{lc['p_range'][0]}–{lc['p_range'][1]} ({lc['n']} points): mean "
                   f"{lc['mean_ratio']:.4f} ± {lc['sigma']:.4f}, reduced chi² {lc['chi2_reduced']:.2f}"]
