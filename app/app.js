@@ -208,7 +208,34 @@ async function applySettings(c) {
       delete c[p];
     }
   }
-  await track.applyConstraints({ advanced: [c] });
+  // Chrome drops a whole "advanced" constraint set silently if any value in
+  // it can't be met, so apply each group separately and report the result
+  const GROUPS = [
+    ['exposureMode', 'exposureTime', 'iso', 'exposureCompensation'],
+    ['focusMode', 'focusDistance'],
+    ['whiteBalanceMode', 'colorTemperature'],
+    ['frameRate'],
+  ];
+  const report = [];
+  for (const g of GROUPS) {
+    const set = {};
+    for (const p of g) if (p in c) set[p] = c[p];
+    if (!Object.keys(set).length) continue;
+    try {
+      await track.applyConstraints({ advanced: [set] });
+    } catch (e) {
+      report.push(`${g[0]}: ${e.name || e}`);
+      continue;
+    }
+    const now = track.getSettings();
+    for (const [p, v] of Object.entries(set)) {
+      const got = now[p];
+      const same = typeof v === 'number' ? Math.abs(got - v) <= Math.max(1, Math.abs(v) * 0.02) : got === v;
+      if (!same) report.push(`${LABELS[p] || p}: asked ${formatValue(p, v)}, camera has ${got === undefined ? '–' : formatValue(p, got)}`);
+    }
+  }
+  $('applyInfo').textContent = report.length ? 'Not applied: ' + report.join('; ') : 'Applied.';
+  $('applyInfo').style.color = report.length ? 'var(--warn)' : '';
   const s = track.getSettings();
   for (const p of PROPS) {
     if (s[p] === undefined) continue;

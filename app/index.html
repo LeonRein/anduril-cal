@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111">
 <title>anduril-cal recorder</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <header>
-  <h1>anduril-cal recorder</h1>
+  <h1>anduril-cal recorder <small>v3</small></h1>
   <span id="status">camera off</span>
 </header>
 
@@ -51,6 +51,7 @@
         <button id="btnApply">Apply</button>
         <button id="btnLock" title="read the current auto values and fix them">Lock current</button>
       </div>
+      <p id="applyInfo" class="hint"></p>
       <p class="hint">aw2016 PWM runs at 250 Hz: use exposure times that are multiples of 4 ms.</p>
     </fieldset>
 
@@ -77,6 +78,6 @@
   </section>
 </main>
 
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
