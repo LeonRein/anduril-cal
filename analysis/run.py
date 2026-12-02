@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy>=1.26", "matplotlib>=3.8"]
+# ///
+"""
+Analyze anduril-cal recordings of one measurement sequence.
+
+  uv run analysis/run.py REC.json [REC2.json ...] --sequence sequences/aux.json --out results/
+
+Each recording is analyzed on its own (sync and timing, step means, camera response from the ruler
+steps, results); with several recordings of the same sequence (e.g. short and long exposure) the
+results are merged. Writes results/<name>.json, results/<name>.md and PNG plots.
+"""
+
+import argparse
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from anducal.io import Recording, load_sequence  # noqa: E402
+from anducal.measure import analyze_recording  # noqa: E402
+from anducal.merge import merge  # noqa: E402
+from anducal.report import write_all  # noqa: E402
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("recordings", nargs="+", help="recording JSON files from the app")
+    ap.add_argument("--sequence", required=True, help="sequence timeline (sequences/aux.json or main.json)")
+    ap.add_argument("--out", default="results", help="output folder (default: results)")
+    ap.add_argument("--name", help="output base name (default: the sequence name)")
+    ap.add_argument("--channel", choices=["g", "r", "b", "luma"], default="g",
+                    help="camera channel (default: g; the aux sequence uses the green LED)")
+    ap.add_argument("--no-drift", action="store_true", help="assume a constant tick rate (no linear drift)")
+    a = ap.parse_args(argv)
+
+    seq = load_sequence(a.sequence)
+    analyses = []
+    for f in a.recordings:
+        rec = Recording.load(f)
+        an = analyze_recording(rec, seq, channel=a.channel, quadratic=not a.no_drift)
+        t = an["timing"]
+        print(f"{f}: tick rate {t['rate_hz']:.4f} Hz ({t['rate_start_hz']:.4f} -> {t['rate_end_hz']:.4f}), "
+              f"timing rms {t.get('residual_rms_ms', float('nan')):.1f} ms, "
+              f"{an['n_saturated_steps']} saturated steps")
+        for w in an["warnings"]:
+            print(f"  warning: {w}")
+        analyses.append(an)
+    merged = merge(seq, analyses)
+    for p in write_all(seq, analyses, a.recordings, merged, a.out, a.name or seq["name"]):
+        print(f"wrote {p}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,228 @@
+"""Find the sequence in a recording: start time, MCU tick rate and its drift.
+
+1. Coarse: binarize the signal (bright / dark), cross-correlate the predicted on/off template of the
+   start sync (end of the dark start wait if the sequence has one, preview, dark, 3 flashes, dark)
+   over a grid of tick rates (+-6 %), then the
+   end sync (dark gap, 2 flashes, dark) near its predicted position. Start and end give rate and offset.
+2. Fine: at every step boundary with enough contrast, the time where the signal crosses half way
+   between the two step levels is an observation (tick, time). A robust quadratic fit
+   t(tick) = c0 + c1 u + c2 u^2 (u = tick / total_ticks) allows a linear drift of the tick rate.
+   Repeated a few times, with step means from the current model.
+"""
+
+import numpy as np
+
+from .io import DARK
+from .segment import step_windows, window_stats
+
+GRID_MS = 4.0
+
+
+class TimeModel:
+    """t_ms(tick) = c0 + c1 u + c2 u^2, u = tick / total"""
+
+    def __init__(self, c, total):
+        self.c = np.asarray(c, dtype=float)
+        self.total = float(total)
+
+    def t(self, tick):
+        u = np.asarray(tick, dtype=float) / self.total
+        return self.c[0] + self.c[1] * u + self.c[2] * u * u
+
+    def rate_hz(self, tick=None):
+        """tick rate at `tick` (default: mean over the sequence)"""
+        if tick is None:
+            return 1000.0 * self.total / (self.t(self.total) - self.t(0))
+        u = np.asarray(tick, dtype=float) / self.total
+        return 1000.0 * self.total / (self.c[1] + 2 * self.c[2] * u)
+
+    def summary(self):
+        return dict(t0_ms=float(self.t(0)), t_end_ms=float(self.t(self.total)),
+                    rate_hz=float(self.rate_hz()),
+                    rate_start_hz=float(self.rate_hz(0)), rate_end_hz=float(self.rate_hz(self.total)),
+                    coefficients_ms=[float(x) for x in self.c])
+
+
+def _step_class(seq):
+    """+1 known bright (preview, sync flash), -1 dark, 0 unknown"""
+    out = []
+    for s in seq["steps"]:
+        if s["tag"] in ("preview", "sync-on"):
+            out.append(1.0)
+        elif s["kind"] == DARK:
+            out.append(-1.0)
+        else:
+            out.append(0.0)
+    return np.array(out)
+
+
+def _template(seq, k_from, k_to, rate, dt=GRID_MS):
+    starts = np.array([s["start_tick"] for s in seq["steps"]], dtype=float)
+    cls = _step_class(seq)
+    m = np.arange(int(np.ceil((k_to - k_from) * 1000.0 / rate / dt)))
+    k = k_from + m * dt * rate / 1000.0
+    idx = np.searchsorted(starts, k, side="right") - 1
+    val = np.where((k >= 0) & (k < seq["total_ticks"]), cls[np.clip(idx, 0, len(cls) - 1)], 0.0)
+    # the firmware waits start_wait_ticks with everything dark before step 0
+    wait = seq.get("start_wait_ticks", 0)
+    val[(k < 0) & (k >= -wait)] = -1.0
+    return val
+
+
+def _xcorr(sig, tmpl):
+    """score[j] = sum_m sig[j + m] tmpl[m] / sum |tmpl|"""
+    n = len(sig) + len(tmpl)
+    nfft = 1 << int(np.ceil(np.log2(n)))
+    c = np.fft.irfft(np.fft.rfft(sig, nfft) * np.conj(np.fft.rfft(tmpl, nfft)), nfft)[:len(sig)]
+    return c / max(np.abs(tmpl).sum(), 1.0)
+
+
+def _block_range(seq, block, dark_before=False, before_ticks=0):
+    idx = [i for i, s in enumerate(seq["steps"]) if s["block"] == block]
+    if not idx:
+        raise ValueError(f"sequence has no block {block!r}")
+    i0, i1 = idx[0], idx[-1]
+    if dark_before:
+        while i0 > 0 and seq["steps"][i0 - 1]["kind"] == DARK:
+            i0 -= 1
+    k0 = seq["steps"][i0]["start_tick"] - before_ticks
+    k1 = seq["steps"][i1]["start_tick"] + seq["steps"][i1]["ticks"]
+    return max(k0, -seq.get("start_wait_ticks", 0)), k1
+
+
+def binarize(v):
+    lo = np.percentile(v, 2)
+    hi = np.percentile(v, 99.5)
+    if hi - lo < 5:
+        raise ValueError(f"no bright frames found (signal {lo:.1f} .. {hi:.1f})")
+    thr = lo + 0.5 * (hi - lo)
+    return np.where(v > thr, 1.0, -1.0), thr
+
+
+def coarse_sync(t, v, seq, rate_tolerance=0.06):
+    b, thr = binarize(v)
+    nominal = float(seq.get("tick_hz_nominal", 64))
+    # the grid starts well before the first frame (no information there: 0), so that a template
+    # may begin before the recording does
+    pad = 1100 * 1000.0 / nominal
+    tg = np.arange(t[0] - pad, t[-1], GRID_MS)
+    bg = b[np.clip(np.searchsorted(t, tg, side="right") - 1, 0, len(b) - 1)]
+    bg[tg < t[0]] = 0.0
+
+    # start template: (the end of the dark start wait,) the preview, dark, 3 flashes, dark
+    preview_ticks = sum(s["ticks"] for s in seq["steps"] if s["block"] == "preview")
+    ks0, ks1 = _block_range(seq, "sync-start",
+                            before_ticks=preview_ticks + min(seq.get("start_wait_ticks", 0), 64))
+    best = (-np.inf, None, None)
+    for f in np.arange(1 - rate_tolerance, 1 + rate_tolerance + 1e-9, 0.0015):
+        r = nominal * f
+        sc = _xcorr(bg, _template(seq, ks0, ks1, r))
+        j = int(np.argmax(sc))
+        if sc[j] > best[0]:
+            best = (sc[j], r, tg[j])
+    score_s, r_s, t_s = best
+
+    ke0, ke1 = _block_range(seq, "sync-end", dark_before=True)
+    t_pred = t_s + (ke0 - ks0) * 1000.0 / r_s
+    span = 0.08 * (t_pred - t_s)
+    sel = (tg >= t_pred - span) & (tg <= t_pred + span)
+    if not sel.any():
+        raise ValueError("the recording ends before the end sync")
+    j0 = int(np.argmax(sel))
+    best = (-np.inf, None, None)
+    for f in np.arange(0.99, 1.01 + 1e-9, 0.0005):
+        r = r_s * f
+        sc = _xcorr(bg[sel], _template(seq, ke0, ke1, r))
+        j = int(np.argmax(sc))
+        if sc[j] > best[0]:
+            best = (sc[j], r, tg[j0 + j])
+    score_e, _, t_e = best
+    rate = 1000.0 * (ke0 - ks0) / (t_e - t_s)
+    total = seq["total_ticks"]
+    c0 = t_s - ks0 * 1000.0 / rate
+    model = TimeModel([c0, total * 1000.0 / rate, 0.0], total)
+    info = dict(threshold=float(thr), start_score=float(score_s), end_score=float(score_e),
+                rate_hz_coarse=float(rate))
+    if score_s < 0.8 or score_e < 0.8:
+        info["warning"] = f"weak sync match (start {score_s:.2f}, end {score_e:.2f})"
+    return model, info
+
+
+def boundary_observations(t, v, seq, model, stats, noise):
+    """(tick, time) pairs where the signal crosses half way between two step levels"""
+    steps = seq["steps"]
+    m = stats["mean"]
+    contrast = np.nanpercentile(m, 99) - np.nanpercentile(m, 1)
+    obs_k, obs_t = [], []
+    for i in range(len(steps) - 1):
+        a, b = m[i], m[i + 1]
+        if not (np.isfinite(a) and np.isfinite(b)):
+            continue
+        if abs(b - a) < max(12 * noise, 0.03 * contrast):
+            continue
+        kb = steps[i + 1]["start_tick"]
+        tb = float(model.t(kb))
+        w = 0.4 * min(steps[i]["ticks"], steps[i + 1]["ticks"]) * 1000.0 / model.rate_hz(kb)
+        j0 = np.searchsorted(t, tb - w)
+        j1 = np.searchsorted(t, tb + w)
+        if j1 - j0 < 2:
+            continue
+        mid = 0.5 * (a + b)
+        x = (v[j0:j1] - mid) * np.sign(b - a)      # rises from < 0 to > 0
+        cross = np.nonzero((x[:-1] < 0) & (x[1:] >= 0))[0]
+        if len(cross) == 0:
+            continue
+        tc = []
+        for c in cross:
+            ta, tb2 = t[j0 + c], t[j0 + c + 1]
+            tc.append(ta + (-x[c]) / (x[c + 1] - x[c]) * (tb2 - ta))
+        tc = np.array(tc)
+        obs_k.append(kb)
+        obs_t.append(tc[np.argmin(np.abs(tc - tb))])
+    return np.array(obs_k, dtype=float), np.array(obs_t)
+
+
+def fit_quadratic(k, tt, total, quadratic=True):
+    u = k / total
+    keep = np.ones(len(u), bool)
+    deg = 2 if quadratic and len(u) >= 20 else 1
+    for _ in range(6):
+        A = np.vander(u[keep], deg + 1, increasing=True)
+        c, *_ = np.linalg.lstsq(A, tt[keep], rcond=None)
+        res = tt - np.vander(u, deg + 1, increasing=True) @ c
+        s = 1.4826 * np.median(np.abs(res[keep])) + 1e-6
+        new = np.abs(res) < max(4 * s, 3.0)
+        if (new == keep).all():
+            break
+        keep = new
+    c = np.concatenate([c, np.zeros(3 - len(c))])
+    return c, res, keep
+
+
+def find_timing(rec, seq, channel, iterations=2, quadratic=True):
+    """time model of the sequence in the recording, plus diagnostics"""
+    t, v = rec.t, rec.channel(channel)
+    model, info = coarse_sync(t, v, seq)
+    total = seq["total_ticks"]
+    # grow the fitted region from both ends (start and end are pinned by the syncs; in the middle a
+    # drifting clock can be off by many ticks before the quadratic term is known)
+    reach = [0.15, 0.3] + [0.5] * iterations
+    for it, f in enumerate(reach):
+        lo, hi, _ = step_windows(seq, model)
+        stats = window_stats(t, v, lo, hi)
+        sd = stats["std"][np.isfinite(stats["std"])]
+        noise = float(np.median(sd)) if len(sd) else 0.1
+        k, tt = boundary_observations(t, v, seq, model, stats, noise)
+        near = (k <= f * total) | (k >= (1 - f) * total)
+        k, tt = k[near], tt[near]
+        if len(k) < 4:
+            info["warning"] = "too few step boundaries for the fine timing fit; using the sync only"
+            break
+        c, res, keep = fit_quadratic(k, tt, total, quadratic)
+        model = TimeModel(c, total)
+    else:
+        info.update(n_boundaries=int(len(k)), n_used=int(keep.sum()),
+                    residual_rms_ms=float(np.sqrt(np.mean(res[keep] ** 2))),
+                    boundary_ticks=k.tolist(), boundary_residual_ms=res.tolist())
+    info.update(model.summary())
+    return model, info
