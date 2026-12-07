@@ -24,6 +24,10 @@ sources by `tools/sequences.py`, which converts colours to registers as `aw2016_
   green 12, blue 10 mA; the lower ranges at the fork's CUR), each candidate between two references.
 - `white-table`: the table rows at full aux brightness with the three LEDs alone; four rows (1800, 2700,
   4000, 6500 K) at the top level of each current range and the level above.
+- From the results of this run, `tools/white_table.py` computes the fork's white table and range
+  units (`uv run --project analysis python tools/white_table.py results/<folder>`): the LEDs alone at
+  the fork's balance, mixed on the Planckian locus. The fork's table of 2026-12-07 (b82d9a8) comes
+  from `results/white_2026-12-07`.
 - Until 2026-12-07 also `white-drift-1800` / `white-drift-6500` (warm-up at full brightness, about
   2 min each): the first measurement found less than 0.3 % change, so they are left out
   (`section_white_drift()` in `tools/sequences.py`; that run file is in `analysis/legacy_runs/`).
