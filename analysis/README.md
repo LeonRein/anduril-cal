@@ -241,8 +241,10 @@ uv run synth.py ../runs/switch.json /tmp/switch-run --seed 1           # a synth
   127, not in the sequence, as the geometric mean of p ± 1: "interpolated"), the current range ratios
   per color, combined and their agreement (χ², max |z|; the ranges are global in the chip), and the
   linearity checks per color (PWM ruler log-log slopes, CUR ruler deviation).
-- Colour balance (section `aux-balance` of the aux run, `anducal/balance.py` → `aux_balance.json` / `.md`):
-  red, green, blue alone and white, 6× each, at the stock 30 mA / CUR 15:4:5 and at 5 mA / CUR 15 each.
+- Colour balance (section `aux-balance`, `anducal/balance.py` → `<run>_balance.json` / `.md`; in the
+  white run since 2026-12-07, before in the aux run): red, green, blue alone and white, 6× each, at the
+  stock 30 mA / CUR 15:4:5 (`balance-max`), at the fork's balance (`balance-fork`, white run only) and at
+  5 mA / CUR 15 each.
   Camera RGB → XYZ with the camera's DNG forward matrix of the calibration set closest to D65 (from
   `cameraFacts`: forward matrix, colour matrix, calibration transform, reference illuminant), adapted
   D50 → D65; the inverse colour matrices of both sets give the "matrix spread" (an indication of the
@@ -254,6 +256,18 @@ uv run synth.py ../runs/switch.json /tmp/switch-run --seed 1           # a synth
   fluoresce under blue (use a card without). Without cameraFacts: camera RGB only. Synthetic:
   `synth.BALANCE_TRUTH` (LED chromaticities, luminance per mA, a positive XYZ → camera matrix, the
   cameraFacts derived from it); tests in `tests/test_balance.py`.
+- Aux white (white run, sections `white-*`, `anducal/white.py` → `<section>.json` / `.md`):
+  `white-current`: each LED's light (its own camera channel; Y in brackets) and chromaticity against
+  its current, each candidate against the mean of the references around it, and the range factors at
+  the fork's CUR against `AW2016_RANGE_UNITS_*`. `white-table`: each row measured and predicted (the
+  LEDs alone x PWM / 255), CCT / Duv against the target, and the decomposition of the mix into the
+  three LEDs (camera RGB of the LEDs alone as the basis, no colour matrix): each LED's light in the row
+  (expected PWM / 255), and down the aux ramp against full (expected: the fork's units, i.e. its range
+  factors per colour), with the colour jump at each range switch. `white-drift-<K>`: light, CCT and
+  Δu'v' over about 2 minutes at full brightness, each LED's share (decomposition, 1 = start of the full
+  phase) and the LEDs alone (probes), low level before / after. Synthetic: the balance model, with an
+  optional warm-up per LED (`BALANCE_TRUTH["thermal"]`, `synth.thermal_factors`); tests in
+  `tests/test_white.py`.
 - Run files of older recordings are kept in `legacy_runs/` (found by name and hash); a folder without
   run.json (app stopped early) is analyzed from its section recordings.
 - Timing for native recordings: linear light, coarse sync on its logarithm, end sync searched at ±3 %

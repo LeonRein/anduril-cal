@@ -17,7 +17,7 @@ from conftest import ROOT, run_file
 
 @pytest.fixture(scope="session")
 def runs():
-    return {n: load_run_file(run_file(n)) for n in ("aux", "main", "switch", "selftest")}
+    return {n: load_run_file(run_file(n)) for n in ("aux", "white", "main", "switch", "selftest")}
 
 
 @pytest.fixture(scope="session")
@@ -113,10 +113,11 @@ def test_exposure_switch_and_clipped_frames(runs):
 def test_run_cli(folders, tmp_path):
     out = tmp_path / "results"
     runcli.main([str(folders["switch"]), str(folders["main"] / "run.json"), str(folders["aux"]),
-                 str(folders["selftest"]), "--out", str(out)])
+                 str(folders["white"]), str(folders["selftest"]), "--out", str(out)])
     for f in ("switch.json", "switch.md", "switch_switch-bright_profiles.png", "switch_switch-dim_ramps.png",
               "aux-r.json", "aux-g.md", "aux-b.json", "aux_combined.json", "aux_combined.md",
-              "aux_balance.json", "aux_balance.md",
+              "white_balance.json", "white_balance.md", "white-current.json", "white-current.md",
+              "white-table.json", "white-table.md", "white-drift-1800.md", "white-drift-6500.json",
               "main.json", "mainlow.json", "ramp_combined.json", "ramp_combined.md",
               "selftest-raw.json", "selftest.md"):
         assert (out / f).stat().st_size > 1000, f

@@ -868,3 +868,122 @@ def write_balance(an, out, name="aux_balance", file=None):
                                                             file=str(file) if file else None, **an)), indent=1))
     (out / f"{name}.md").write_text(balance_md(an))
     return [out / f"{name}.json", out / f"{name}.md"]
+
+
+# ---------------- aux white (white run: white-current, white-table, white-drift-<K>) ----------------
+
+def _wf(v, fmt="{:.3f}", none="–"):
+    return none if v is None or (isinstance(v, float) and not np.isfinite(v)) else fmt.format(v)
+
+
+def _wpct(v):
+    return _wf(None if v is None else 100 * v, "{:+.1f} %")
+
+
+def white_md(an):
+    sec = an["section"]
+    L = [f"# anduril-cal results: aux white, section `{sec}`", ""]
+    L.append("Raw camera values (linear), dark level subtracted. Chromaticities from the camera's colour "
+             "matrices: for narrowband LEDs a phone camera's absolute x, y can be off by several 0.01; "
+             "shifts (with current, level, warm-up) are much more reliable than absolute values. "
+             "'LED light' columns come from decomposing each mix into the three LEDs alone (camera RGB, "
+             "no colour matrix).")
+    L.append("")
+    for w in an["warnings"]:
+        L.append(f"- **warning:** {w}")
+    for n in an["notes"]:
+        L.append(f"- note: {n}")
+    if "current" in an:
+        c = an["current"]
+        for led, d in c["leds"].items():
+            L += ["", f"## {led}: light and colour vs current", "",
+                  f"Reference: {led} at {_wf(d['ref_ma'], '{:g}')} mA (the fork's full current), every candidate "
+                  f"between two references. Light: relative to the reference, in the LED's camera channel "
+                  f"{d['channel']} (Y through the colour matrix in brackets); per mA: light / (current / "
+                  f"reference current).", "",
+                  "| range | CUR | mA | light | ± | per mA | x, y | Δu'v' to ref |", "|---|---|---|---|---|---|---|---|"]
+            for r in d["rows"]:
+                L.append(f"| {r['imax']} mA | {r['cur']} | {_wf(r['ma'], '{:.2f}')} | {_wf(r['light'], '{:.4f}')} "
+                         f"({_wf(r['light_Y'], '{:.4f}')}) | {_wf(r['light_sigma'], '{:.4f}')} | "
+                         f"{_wf(r['per_ma'])} | {_wf(r.get('x'), '{:.4f}')}, {_wf(r.get('y'), '{:.4f}')} | "
+                         f"{_wf(r.get('duv_to_ref'), '{:.4f}')} |")
+        if c["ranges"]:
+            L += ["", "## Range factors at the fork's colour balance (PWM 255)", "",
+                  "Light of each range relative to the 30 mA range, measured and the fork's "
+                  "AW2016_RANGE_UNITS_* (units of the range / AW2016_UNITS_MAX).", "",
+                  "| LED | range | measured | (Y) | fork | deviation | Δu'v' to 30 mA |",
+                  "|---|---|---|---|---|---|---|"]
+            for led, rows in c["ranges"].items():
+                for r in rows:
+                    L.append(f"| {led} | {r['range_ma']} mA | {_wf(r['measured'], '{:.4f}')} | "
+                             f"{_wf(r['measured_Y'], '{:.4f}')} | {_wf(r['fork'], '{:.4f}')} | "
+                             f"{_wpct(r['deviation'])} | {_wf(r.get('duv_to_30ma'), '{:.4f}')} |")
+    if "table" in an:
+        tb = an["table"]
+        L += ["", "## White table at full aux brightness", "",
+              "Measured: the row as the light shows it. Predicted: the three LEDs alone at full, scaled by "
+              "the row's PWM (light ∝ PWM). LED light: the decomposition (expected: PWM / 255).", "",
+              "| target | CCT measured | Duv | CCT predicted | Duv | Δu'v' meas./pred. | light | "
+              "LED light r / g / b (expected) |", "|---|---|---|---|---|---|---|---|"]
+        for d in tb["full"]:
+            m, p = d.get("measured") or {}, d.get("predicted") or {}
+            led = d.get("led_light")
+            exp = d.get("led_light_expected")
+            L.append(f"| {d['cct_target']} K | {_wf(m.get('cct'), '{:.0f} K')} | {_wf(m.get('duv'), '{:+.4f}')} | "
+                     f"{_wf(p.get('cct'), '{:.0f} K')} | {_wf(p.get('duv'), '{:+.4f}')} | "
+                     f"{_wf(d.get('duv_measured_vs_predicted'), '{:.4f}')} | {_wf(d.get('light_rel'))} | "
+                     + (" / ".join(_wf(v) for v in led) + " (" + " / ".join(_wf(v) for v in exp) + ")" if led else "–")
+                     + " |")
+        if tb["levels"]:
+            L += ["", "## Down the aux ramp", "",
+                  "Each row at the top level of every current range and the level above, against the same "
+                  "row at full brightness. LED ratio error: each LED's light (decomposition) relative to "
+                  "full, divided by what the fork's units say (0 = the range factors are right for it).", "",
+                  "| target | level | range | light | expected | Δu'v' to full | CCT shift | "
+                  "LED ratio error r / g / b |", "|---|---|---|---|---|---|---|---|"]
+            for d in tb["levels"]:
+                e = d.get("led_ratio_error")
+                L.append(f"| {d['cct_target']} K | {d['level']} | {d.get('range_ma')} mA | {_wf(d['light_rel'], '{:.4f}')} | "
+                         f"{_wf(d.get('light_rel_expected'), '{:.4f}')} | {_wf(d.get('duv_to_full'), '{:.4f}')} | "
+                         f"{_wf(d.get('cct_shift'), '{:+.0f} K')} | "
+                         + (" / ".join(_wpct(v) for v in e) if e else "–") + " |")
+        if tb.get("range_switches"):
+            L += ["", "Range switches (top level of a range → the next level): the light step (expected from "
+                      "the units) and the colour jump.", "",
+                  "| target | level | range | light step | expected | Δu'v' |", "|---|---|---|---|---|---|"]
+            for j in tb["range_switches"]:
+                L.append(f"| {j['cct_target']} K | {j['level']} → {j['level'] + 1} | {j['from_ma']} → {j['to_ma']} mA | "
+                         f"{_wf(j['light_step'], '{:.4f}')} | {_wf(j.get('light_step_expected'), '{:.4f}')} | "
+                         f"{_wf(j.get('duv'), '{:.4f}')} |")
+    if "drift" in an:
+        for blk, d in an["drift"].items():
+            L += ["", f"## Warm-up: {d['cct_target']} K row (`{blk}`)", "",
+                  "Full aux brightness after a low level; light relative to the first second at full "
+                  f"(Y, or camera channel {d['channel']} without a matrix); LED light from the decomposition "
+                  "with the first probes as the basis, relative to the start of the full phase (1 = at the start).", "",
+                  "| time | light | CCT | Δu'v' to start | LED light |", "|---|---|---|---|---|"]
+            for m in d["marks"]:
+                led = m.get("led")
+                L.append(f"| {m['t']:.0f} s | {_wf(m['light'], '{:.4f}')} | {_wf(m.get('cct'), '{:.0f} K')} | "
+                         f"{_wf(m.get('duv_to_start'), '{:.4f}')} | "
+                         + (", ".join(f"{k} {_wf(v, '{:.4f}')}" for k, v in led.items()) if led else "–") + " |")
+            if d["probes"]:
+                L += ["", "LEDs alone (probes, every ~15 s, each in its own camera channel), relative to their first probe: "
+                      + "; ".join(f"{k} {_wf(v[-1]['light'], '{:.4f}')} after {v[-1]['t']:.0f} s"
+                                  for k, v in d["probes"].items() if v)]
+            lo = d.get("low") or {}
+            if "after_first_over_before_last" in lo:
+                L += ["", f"Low level right after the full phase / before it: "
+                          f"{_wf(lo['after_first_over_before_last'], '{:.4f}')}; after cooling 20 s: "
+                          f"{_wf(lo['after_last_over_before_last'], '{:.4f}')}."]
+    return "\n".join(L) + "\n"
+
+
+def write_white(an, out, name=None, file=None):
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    name = name or an["section"]
+    (out / f"{name}.json").write_text(json.dumps(clean(dict(format="anduril-cal-aux-white", version=1,
+                                                            file=str(file) if file else None, **an)), indent=1))
+    (out / f"{name}.md").write_text(white_md(an))
+    return [out / f"{name}.json", out / f"{name}.md"]

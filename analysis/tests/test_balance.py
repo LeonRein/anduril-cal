@@ -18,7 +18,7 @@ BT = synth.BALANCE_TRUTH
 
 @pytest.fixture(scope="module")
 def run():
-    return load_run_file(run_file("aux"))
+    return load_run_file(run_file("white"))     # the aux-balance section moved to the white run (3C)
 
 
 def _analyze(run, facts=True, **kw):
@@ -43,7 +43,7 @@ def result(run):
 
 def test_chromaticity_and_luminance(result):
     col = result["colour"]
-    for blk in ("balance-max", "balance-5ma"):
+    for blk in ("balance-max", "balance-fork", "balance-5ma"):
         for led in "rgb":
             r = col[blk][led]
             assert (r["x"], r["y"]) == pytest.approx(BT["xy"][led], abs=0.002), (blk, led)

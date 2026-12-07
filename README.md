@@ -5,8 +5,9 @@ Brightness calibration for Anduril flashlights with a smartphone camera.
 The light runs a calibration firmware that plays fixed sequences of brightness settings; a phone
 app films them; a Python analysis turns the recordings into the numbers a ramp needs (PWM curves,
 current range ratios, power path ratios, level-to-level steps). First target: Fireflies E12 Eclipse
-with the Lume10 driver (aw2016 aux chip). Runs on the light: `1C` aux LEDs (red, green, blue),
-`2C` main LED (bright, then dim), `3C` app self test.
+with the Lume10 driver (aw2016 aux chip). Runs on the light: `1C` app self test, `2C` aux LEDs (red,
+green, blue), `3C` aux white (colour balance, current, the fork's white table, warm-up), `4C` main LED
+(bright, then dim).
 
 - `firmware/` – calibration firmware: my Anduril fork (`anduril/` submodule) plus a calibration
   mode that plays measurement runs, with safety cut-offs and tests in an emulator (`emu/`).

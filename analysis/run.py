@@ -38,7 +38,9 @@ from anducal.dips import analyze_switch_section, is_switch_section  # noqa: E402
 from anducal.io import Recording, load_sequence, match_timeline, timeline_mismatch  # noqa: E402
 from anducal.measure import analyze_recording  # noqa: E402
 from anducal.merge import combine_aux_run, combine_ramps, merge  # noqa: E402
-from anducal.report import write_all, write_aux_run, write_balance, write_combined_ramp, write_switch  # noqa: E402
+from anducal.report import (write_all, write_aux_run, write_balance, write_combined_ramp,  # noqa: E402
+                            write_switch, write_white)
+from anducal.white import analyze_white_section, is_white_section  # noqa: E402
 from anducal.runs import is_run_result, load_run_result  # noqa: E402
 
 
@@ -130,7 +132,7 @@ def analyze_run(folder, run_file=None, channel=None, drift=True, verbose=False):
     [file])}, switch: [(analysis, file)], skipped: [(section, reason)], problems}"""
     rr = load_run_result(folder, run_file)
     out = dict(name=rr["name"], run=rr["run"], run_path=str(rr["run_path"]), folder=str(rr["folder"]),
-               calibration={}, switch=[], balance=[], skipped=[], problems=list(rr["problems"]))
+               calibration={}, switch=[], balance=[], white=[], skipped=[], problems=list(rr["problems"]))
     if verbose:
         print(f"run {rr['name']} (hash {rr['run']['hash']}, {rr['run_path']}): {rr['folder']}")
         for p in rr["problems"]:
@@ -158,6 +160,12 @@ def analyze_run(folder, run_file=None, channel=None, drift=True, verbose=False):
                     print(f"  {item['name']}: {an['mode']} {an['fps']:.0f} fps, tick rate {t['rate_hz']:.4f} Hz, "
                           f"timing rms {t.get('residual_rms_ms', float('nan')):.2f} ms, {len(an['transitions'])} "
                           f"transitions, {nd} dips")
+            elif is_white_section(seq):
+                facts = rec.raw.get("cameraFacts") or rr["result"].get("cameraFacts")
+                an = analyze_white_section(rec, seq, facts=facts, quadratic=drift)
+                out["white"].append((an, item["file"]))
+                if verbose:
+                    print(f"  {item['name']}: aux white" + ("" if an["camera_facts"] else " (no cameraFacts)"))
             elif is_balance_section(seq):
                 facts = rec.raw.get("cameraFacts") or rr["result"].get("cameraFacts")
                 an = analyze_balance_section(rec, seq, facts=facts, quadratic=drift)
@@ -202,6 +210,8 @@ def write_run(res, out, name=None):
     for an, f in res.get("balance", []):
         written += write_balance(an, out, name=f"{res['name']}_balance" if res["name"] != "aux" else "aux_balance",
                                  file=f)
+    for an, f in res.get("white", []):
+        written += write_white(an, out, file=f)
     if res["switch"]:
         info = dict(name=res["name"], hash=res["run"]["hash"], run_file=res["run_path"], folder=res["folder"],
                     problems=res["problems"], skipped=res["skipped"])

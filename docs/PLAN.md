@@ -15,7 +15,8 @@ First target: Fireflies E12 Eclipse with the Lume10 driver (AVR32DD20, aw2016 au
    [anduril-emu](https://github.com/LeonRein/anduril-emu) before it runs on the light. **Done.**
    It now plays **runs** from compact step tables, with a one-way protocol to the app (a pulse
    code header per section, a wait for `1C` before setup changes): [RUNS.md](RUNS.md). Run 1 =
-   aux LEDs (red, green, blue), run 2 = main LED (bright, then dim), run 3 = app self test.
+   app self test, run 2 = aux LEDs (red, green, blue), run 3 = aux white, run 4 = main LED (bright,
+   then dim).
 5. Analysis (Python), tested first with synthetic data. **Done**, also for native app runs.
 6. Measurement. **Partly done:** first sessions with the web app (aux, main bright, main dim,
    2026-12-02, `data/*.json`). Next: the aux and main runs with the native app.
@@ -95,8 +96,8 @@ meanings are quoted.
   state. It uses `aw2016_write_reg()` (`lib/aw2016/aw2016.c`) for `LCTR`, `GCR2.IMAX`,
   `LCFGx.CUR`, `PWMx`, and the DAC / power path registers like `set_level_udrf()` /
   `set_power_path()` (`hw/fireflies/lume10/hwdef.c`) through one function `cal_main_raw()`.
-- Calibration-only build: from Off, `N` clicks play run `N` (now: `1C` aux, `2C` main LED, `3C`
-  app self test); every other button action is ignored (no ramp, turbo, strobes, menus). Aux is off in Off mode.
+- Calibration-only build: from Off, `N` clicks play run `N` (now: `1C` app self test, `2C` aux,
+  `3C` aux white, `4C` main LED); every other button action is ignored (no ramp, turbo, strobes, menus). Aux is off in Off mode.
 - A run first waits 2 s with everything off for fresh temperature / voltage readings. Each section
   then shows a steady reference light for aiming (5 s, first section and after a setup change),
   its header code, a setup window for the camera, and the measurement; before a setup change the
@@ -109,7 +110,9 @@ meanings are quoted.
 - **Current limits, enforced twice:**
   - at build time, `tools/sequences.py` rejects any step above the limits;
   - at run time, `cal_main_raw()` / the aux setter refuse out-of-range values and abort.
-  Main LED limit: about ramp level 53 (path 2, or path 3 only at 1.024 V with DAC ≤ 24). Aux: chip maximum 30 mA per channel.
+  Main LED limit: about ramp level 53 (path 2, or path 3 only at 1.024 V with DAC ≤ 24). Aux: red 30 mA, green 12 mA, blue
+  10 mA per LED (`CAL_AUX_MAX_MA_*` / `AUX_MAX_MA`; green was 8 mA until 2026-12-07: 12 mA is what the
+  fork's balance 15:6:3 uses, so the white run measures it).
 - **Temperature:** abort and switch everything off at 45 °C (light's thermal ceiling is 50 °C),
   and on any `EV_temperature_high`.
 - **Battery:** abort on `EV_voltage_low` and below 3.3 V at start.
@@ -117,6 +120,8 @@ meanings are quoted.
 - **Abort on any button press.** Every exit path (end, abort, error) turns main LEDs, buck and aux
   off and returns to Off mode; errors are signalled with a distinct blink.
 - No other Anduril function is reachable in this build (tested for 1–15 clicks and holds).
+  The unreachable UI modes (strobes, candle, beacon, SOS, momentary, tactical, lockout, sunset timer,
+  version check, simple UI) are left out of the build, which makes room for the run tables.
 
 ### Verification before it runs on the light
 

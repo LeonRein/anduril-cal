@@ -30,9 +30,14 @@ In the calibration firmware, `N` clicks from Off start run `N`; nothing else is 
 
 | Run | Light | Sections (setup) | Time |
 |---|---|---|---|
-| 1 `aux` | `1C` | aux LEDs red, green, blue, one after another without a click (head a few cm from the card, aux LEDs pointing at it) | about 8 min |
-| 2 `main` | `2C` | main LED bright (light 10–30 cm from the card or a white wall), then the light waits with the red aux blink: put a sheet of paper directly on the head, click `1C`, main LED dim (the camera films the lit paper) | about 6 min plus the paper change |
-| 3 `selftest` | `3C` | a short check of the app and the camera (RAW, then 240 fps), main LED 10–30 cm from the card; one `1C` in between | about 1 min |
+| 1 `selftest` | `1C` | a short check of the app and the camera (RAW, then 240 fps), main LED 10–30 cm from the card; one `1C` in between | about 1 min |
+| 2 `aux` | `2C` | aux LEDs red, green, blue, one after another without a click (head a few cm from the card, aux LEDs pointing at it) | about 8 min |
+| 3 `white` | `3C` | aux white (same setup as `aux`, no click): colour balance, each LED against its current, the white table rows (also down the aux ramp), then two warm-up sections (1800 K and 6500 K, about 3 min each) | about 9 min |
+| 4 `main` | `4C` | main LED bright (light 10–30 cm from the card or a white wall), then the light waits with the red aux blink: put a sheet of paper directly on the head, click `1C`, main LED dim (the camera films the lit paper) | about 6 min plus the paper change |
+
+In one session: `1C` first (does the app work?), then `2C` and `3C` with the same setup, `4C` last.
+For `3C` use a card without optical brighteners (they glow under blue and make the white look
+cooler), and keep the light still on the table for the warm-up sections.
 
 Phone: about 20–40 cm from the lit spot (or the lit paper), so the spot fills the square in the
 middle of the preview. Room light off, no screens shining onto the card.

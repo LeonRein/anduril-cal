@@ -415,7 +415,9 @@ NATIVE_CAMERA = dict(
     hs_ae_target=200.0, hs_noise=0.4, hs_exposure_ms=4.0, hs_lock_s=3.0, hs_drop_prob=0.002,
     sub_samples=8,               # light integration points per exposure
 )
-NATIVE_SCENARIO = {"aux": "card", "aux-r": "card", "aux-g": "card", "aux-b": "card", "main": "wall", "mainlow": "diffuser-main", "switch-bright": "wall",
+NATIVE_SCENARIO = {"aux": "card", "aux-r": "card", "aux-g": "card", "aux-b": "card", "aux-balance": "card",
+                   "white-current": "card", "white-table": "card", "white-drift-1800": "card",
+                   "white-drift-6500": "card", "main": "wall", "mainlow": "diffuser-main", "switch-bright": "wall",
                    "switch-dim": "diffuser-main", "selftest-raw": "wall", "selftest-hs": "wall"}
 
 
@@ -430,6 +432,9 @@ BALANCE_TRUTH = dict(
     Y_per_mA={"r": 0.22, "g": 1.0, "b": 0.10},
     camera_from_xyz=((0.55, 0.30, 0.00), (0.05, 0.85, 0.05), (0.00, 0.05, 0.90)),
     white_droop=0.0,
+    # warm-up (white run, balance model only): per LED (light lost at a steady 30 mA, time constant s);
+    # the loss follows the LED's mean current (mA x PWM / 255) as a first-order lag. None: no warm-up.
+    thermal=None,
 )
 _BRADFORD = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]])
 _WHITES = {17: (0.44757, 0.40745), 21: (0.31271, 0.32902)}
@@ -459,8 +464,9 @@ def balance_camera_facts(bt=BALANCE_TRUTH):
     return facts
 
 
-def balance_light(st, truth=TRUTH, bt=BALANCE_TRUTH):
-    """camera RGB of an aux step in the balance model (units: green 1 mA -> Y 1)"""
+def balance_light(st, truth=TRUTH, bt=BALANCE_TRUTH, thermal=(1.0, 1.0, 1.0)):
+    """camera RGB of an aux step in the balance model (units: green 1 mA -> Y 1); thermal: light factor
+    per LED (thermal_factors)"""
     if st["kind"] != AUX:
         return np.zeros(3)
     A = np.array(bt["camera_from_xyz"], dtype=float)
@@ -470,8 +476,29 @@ def balance_light(st, truth=TRUTH, bt=BALANCE_TRUTH):
         ma = truth["imax_ma"][st["imax"]] * st["cur"][k] / 15 * st["pwm"][k] / 255
         if ma > 0:
             on += 1
-            X += _xyz(*bt["xy"][led], bt["Y_per_mA"][led] * ma)
+            X += _xyz(*bt["xy"][led], bt["Y_per_mA"][led] * ma * thermal[k])
     return A @ X * (1 - bt["white_droop"] if on == 3 else 1.0)
+
+
+def thermal_factors(steps, truth=TRUTH, bt=BALANCE_TRUTH, tick_hz=62.8):
+    """per step and LED (r, g, b): the light factor of the warm-up model bt["thermal"] (1 = cold), at
+    the middle of each step, with the heat following each LED's mean current"""
+    th = bt.get("thermal") or {}
+    f = np.ones((len(steps), 3))
+    h = np.zeros(3)
+    for i, st in enumerate(steps):
+        dt = st["ticks"] / tick_hz
+        target = np.zeros(3)
+        if st["kind"] == AUX:
+            for k in range(3):
+                target[k] = truth["imax_ma"][st["imax"]] * st["cur"][k] / 15 * st["pwm"][k] / 255 / 30.0
+        for half in (0, 1):
+            for k, led in enumerate("rgb"):
+                if led in th:
+                    h[k] += (target[k] - h[k]) * (1 - np.exp(-dt / 2 / th[led][1]))
+            if half == 0:
+                f[i] = [1 - th[led][0] * h[k] if led in th else 1.0 for k, led in enumerate("rgb")]
+    return f
 
 
 def header_segments(section, protocol):
@@ -570,10 +597,11 @@ def make_section_recording(run, index, scenario=None, tick_hz=62.8, rate_drift=0
 
     # light segments: header (reference light on / off), the timeline, dark after it
     aux = sec["name"] == "aux" or sec["name"].startswith("aux-")
-    balance = any(s_["block"].startswith("balance-") for s_ in steps)
+    balance = any(s_["block"].startswith("balance-") for s_ in steps) or sec["name"].startswith("white-")
     if balance:
         bt = balance_truth or BALANCE_TRUTH
-        Lsteps = np.array([balance_light(s_, truth, bt) for s_ in steps])
+        th = thermal_factors(steps, truth, bt, tick_hz)
+        Lsteps = np.array([balance_light(s_, truth, bt, th[i]) for i, s_ in enumerate(steps)])
         Lref = balance_light(sec["ref"], truth, bt)
     else:
         Lsteps = camera_light(dict(seq, name="aux" if aux else "main"), truth, cam)
