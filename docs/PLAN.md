@@ -6,22 +6,34 @@ First target: Fireflies E12 Eclipse with the Lume10 driver (AVR32DD20, aw2016 au
 ## Order
 
 1. Fork cleanup: drop the hybrid commit `1ba1e60` (branch `aw2016-linear-pwm`). **Done.**
-2. Create this repo (`~/checkout/anduril-cal`, fork as submodule).
-3. Measurement app: first a camera capability page → GitHub Pages (ask before creating/pushing
-   the GitHub repo) → test on the Pixel whether Chrome allows manual exposure. Then the full app.
-4. Calibration firmware (a calibration-only build on the fork: Off → `1C` aux, `2C` main LED) with aux and main LED sequences,
-   safety cut-offs, verified in [anduril-emu](https://github.com/LeonRein/anduril-emu) before it
-   runs on the light.
-5. Analysis (Python), tested first with synthetic data.
-6. Measurement: flash the calibration firmware, run aux and main LED sequences, each with a short
-   and a long exposure.
+2. Create this repo (fork as submodule). **Done** (public: github.com/LeonRein/anduril-cal).
+3. Measurement app. **Done.** First a web app for Chrome (`app/`, GitHub Pages; manual exposure
+   works on the Pixel), used for the first sessions; now frozen. Replaced by a native Android app
+   (`native/`, Camera2): RAW frames with linear values and exposure / ISO per exposure group,
+   240 fps video decoded on the phone, a camera test and free 240 fps recording.
+4. Calibration firmware (calibration-only build on the fork), safety cut-offs, verified in
+   [anduril-emu](https://github.com/LeonRein/anduril-emu) before it runs on the light. **Done.**
+   It now plays **runs** from compact step tables, with a one-way protocol to the app (a pulse
+   code header per section, a wait for `1C` before setup changes): [RUNS.md](RUNS.md). Run 1 =
+   aux LEDs (red, green, blue), run 2 = main LED (bright, then dim), run 3 = app self test.
+5. Analysis (Python), tested first with synthetic data. **Done**, also for native app runs.
+6. Measurement. **Partly done:** first sessions with the web app (aux, main bright, main dim,
+   2026-12-02, `data/*.json`). Next: the aux and main runs with the native app.
 7. Results: aw2016 exponential PWM curve, converted values for loneoceans' standby / breathing
-   settings, current range ratios, main LED power path ratios.
+   settings, current range ratios, main LED power path ratios. **Partly done** from the first
+   sessions (`results/`); the range factors are in the fork, `tools/lume10_ramp.py` recomputes
+   the main ramp from the path fits. To be confirmed with the native app runs.
 8. Fork rework (separate plan): linear PWM everywhere, replace the `aw2016_ramp[]` row table with
    brightness levels through the auto-ranging path, range factors and E12 ramp from measurements.
 9. Bug report to ToyKeeper with the measured data (draft first, posted only after approval).
 
 Later: fine calibration of the main ramp step at level 50 → 51 (covered by steps 6–8).
+
+**Ramp dip investigation. Done.** Time-resolved recordings (240 fps) of the ramp's power path and
+Vref switches found one visible dip: at level 5 → 6 (power path 1 → 2), only when ramping up. It
+comes from the driver, not from a firmware bug. Recordings: `data/native/switch_*`, `high_*`,
+`kick_*` (report: `uv run analysis/run.py <folder>`, section "Which transitions dip?"). The test runs (`switch`, `high`, `kick`) are no
+longer in the firmware; their run files are kept in `analysis/legacy_runs/` for those recordings.
 
 ## Background
 
@@ -46,25 +58,32 @@ There are three places where brightness ranges meet and the firmware has to *ass
   - *Comparison at transitions:* reference A and candidate Bᵢ alternate, Bᵢ is swept in fine steps;
     the zero crossing of (Bᵢ − A) is interpolated. Near equality the camera is locally linear.
 - aw2016 PWM is 250 Hz: exposure times are multiples of 4 ms; large image region.
-- Large dynamic range (exponential curve down to ~1/4096): the same sequence is recorded twice,
-  with a short and a long exposure preset; each run calibrates itself, the analysis stitches the
-  curve together in the overlap.
+- Large dynamic range (exponential curve down to ~1/4096): the web app recorded the same sequence
+  twice, with a short and a long exposure preset, and the analysis stitched the curve together in
+  the overlap. The native app records RAW (linear sensor values) and sets exposure and ISO per
+  exposure group of a section (groups separated by dark gaps); results are taken within a group,
+  and the same setting is compared across group changes.
 - Sync: start code (3 flashes) and end code, dark gaps between blocks. The analysis estimates start
-  time and MCU clock drift from start/end code and re-anchors at the dark gaps.
+  time and MCU clock drift from start/end code and re-anchors at the dark gaps. With the native app
+  each section also starts with a pulse code header (run, section, run file hash), see
+  [RUNS.md](RUNS.md).
 
 ## Repo layout
 
 ```
 anduril/                 submodule: github.com/LeonRein/anduril, pinned to 1aab8fb
 firmware/overlay/        files laid over a copy of the fork for the calibration build
-firmware/build.sh        git archive of the submodule → build/, overlay, ./make
+firmware/build.sh        clone of the submodule → build/, overlay, hook patch, run tables, ./make
 emu/                     submodule: github.com/LeonRein/anduril-emu (runs the real binary)
 firmware/test/           node tests: the calibration build in anduril-emu
-sequences/*.json         single source of truth for firmware and analysis
-tools/gen-sequence.py    JSON → validated C table (PROGMEM) for the firmware
-app/                     measurement web app (GitHub Pages)
+tools/sequences.py       single source of truth: defines the runs, checks the limits, writes the
+                         firmware step tables and runs/*.json
+runs/*.json              run files for app and analysis (docs/RUNS.md)
+native/                  measurement app for Android (Java, Camera2, built without Gradle)
+app/, sequences/         first measurement web app (GitHub Pages) and its sequences, frozen
 analysis/                Python (uv project): segmentation, camera curve, results, plots, report
-docs/                    this plan, measurement guide
+tools/lume10_ramp.py     Lume10 main ramp recomputed from the measured power path gains
+docs/                    this plan, measurement guide, run format, requirements
 ```
 
 The Awinic documents are marked confidential: they are not added to this repo, only register bit
@@ -76,20 +95,21 @@ meanings are quoted.
   state. It uses `aw2016_write_reg()` (`lib/aw2016/aw2016.c`) for `LCTR`, `GCR2.IMAX`,
   `LCFGx.CUR`, `PWMx`, and the DAC / power path registers like `set_level_udrf()` /
   `set_power_path()` (`hw/fireflies/lume10/hwdef.c`) through one function `cal_main_raw()`.
-- Calibration-only build: from Off, `1C` plays the aux sequence and `2C` the main LED sequence;
-  every other button action is ignored (no ramp, turbo, strobes, menus). Aux is off in Off mode.
-- A run first waits 2 s with everything off for fresh temperature / voltage readings, then starts
-  with a 10 s preview at the sequence's highest brightness, which the app uses for automatic exposure.
-- `cal_state` steps through the table on `EV_tick` (16 ms). Steps are about 300 ms.
+- Calibration-only build: from Off, `N` clicks play run `N` (now: `1C` aux, `2C` main LED, `3C`
+  app self test); every other button action is ignored (no ramp, turbo, strobes, menus). Aux is off in Off mode.
+- A run first waits 2 s with everything off for fresh temperature / voltage readings. Each section
+  then shows a steady reference light for aiming (5 s, first section and after a setup change),
+  its header code, a setup window for the camera, and the measurement; before a setup change the
+  light waits for `1C` with a blinking red aux LED ([RUNS.md](RUNS.md)).
+- `cal_state` steps through the table on `EV_tick` (RTC PIT, 64 Hz).
 
 ### Safety (the light must never overheat or be damaged)
 
 - **No turbo / FET path at all** in calibration code; the DD FET is never touched.
 - **Current limits, enforced twice:**
-  - at build time, `gen-sequence.py` rejects any step above the limits;
+  - at build time, `tools/sequences.py` rejects any step above the limits;
   - at run time, `cal_main_raw()` / the aux setter refuse out-of-range values and abort.
-  Main LED limit: brightness of ramp level 50 (≈ MAX_1x7135, path 2 full or path 3 low DAC values
-  only). Aux: chip maximum 30 mA per channel.
+  Main LED limit: about ramp level 53 (path 2, or path 3 only at 1.024 V with DAC ≤ 24). Aux: chip maximum 30 mA per channel.
 - **Temperature:** abort and switch everything off at 45 °C (light's thermal ceiling is 50 °C),
   and on any `EV_temperature_high`.
 - **Battery:** abort on `EV_voltage_low` and below 3.3 V at start.
@@ -112,11 +132,18 @@ meanings are quoted.
     injected at many points of each sequence;
   - after every exit everything is off and the light is back in Off mode;
   - normal Anduril use (the emulator's existing firmware tests) still passes on the calibration build.
-- The same limit checks run in `gen-sequence.py` on the real tables.
+- The same limit checks run in `tools/sequences.py` on the real tables.
 - Code review of the calibration code before flashing.
 - On the light: first the aux sequence, then the main LED sequence, with the light in hand.
 
 ## Measurement app
+
+The web app below was the first version and is frozen. The native Android app that replaced it is
+described in [native/README.md](../native/README.md): it follows the light by the header codes,
+records RAW (30 / 60 fps) with exposure / ISO planned per exposure group, or 240 fps video decoded
+on the phone, and saves one recording per section.
+
+Web app (first sessions):
 
 - `getUserMedia` rear camera, show `track.getCapabilities()`; `applyConstraints` for
   `exposureMode: manual`, `exposureTime` (multiples of 4 ms), `iso`, `focusMode` / `focusDistance`,
@@ -133,7 +160,8 @@ meanings are quoted.
 gaps), robust mean per step, camera curve from the ruler, then the exponential curve f(p),
 linear equivalents of loneoceans' rows, current range ratios, main power path ratios and offsets.
 Output: `results/*.json`, plots, `results/report.md`. Tested first with synthetic recordings
-(known curve, noise, clock drift).
+(known curve, noise, clock drift). Native app runs: `uv run analysis/run.py <run folder> --out
+results/` (the run file is found by its hash), see [analysis/README.md](../analysis/README.md).
 
 ## Sequences
 

@@ -1,0 +1,44 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "selftest",
+ "run": 3,
+ "title": "App self test (short)",
+ "hash": "497da07a57865f70",
+ "hash8": 73,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T19:59:12+0100",
+ "finishedAt": "2026-12-03T19:59:19+0100",
+ "ok": false,
+ "summary": "stopped by the user 0 of 2 sections recorded. Folder: selftest_2026-12-03T19-59-12",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333, "60": 16666666, "240": 4166666},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "listen YUV 640x480 @30 fps"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "selftest-raw",
+   "file": null,
+   "video": null,
+   "status": "not-recorded",
+   "notes": []
+  },
+  {
+   "index": 1,
+   "name": "selftest-hs",
+   "file": null,
+   "video": null,
+   "status": "not-recorded",
+   "notes": []
+  }
+ ],
+ "headers": [],
+ "listenFiles": ["listen-1.json"],
+ "notes": []
+}

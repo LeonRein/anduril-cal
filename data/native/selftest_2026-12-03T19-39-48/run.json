@@ -1,0 +1,47 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "selftest",
+ "run": 3,
+ "title": "App self test (short)",
+ "hash": "497da07a57865f70",
+ "hash8": 73,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T19:39:48+0100",
+ "finishedAt": "2026-12-03T19:41:13+0100",
+ "ok": true,
+ "summary": "2 of 2 sections recorded. Folder: selftest_2026-12-03T19-39-48",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333, "60": 16666666, "240": 4166666},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "hs video 1280x720 @240 fps"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "selftest-raw",
+   "file": "0-selftest-raw.json",
+   "video": null,
+   "status": "ok",
+   "notes": ["group 0: clipping (sat 4.33 %, peak 0.44): 16.667 ms ISO 72 -> 16.667 ms ISO 36", "S(main) corrected x0.43 after group 1"]
+  },
+  {
+   "index": 1,
+   "name": "selftest-hs",
+   "file": "1-selftest-hs.json",
+   "video": "1-selftest-hs.mp4",
+   "status": "ok",
+   "notes": ["hs: the reference clips at the lowest compensation"]
+  }
+ ],
+ "headers": [
+  {"endNs": 4198103456311671, "run": 3, "section": 0, "hash8": 73, "tickHz": 63.97184, "accepted": true},
+  {"endNs": 4198137340303123, "run": 3, "section": 1, "hash8": 73, "tickHz": 64.21462, "accepted": true}
+ ],
+ "listenFiles": [],
+ "notes": []
+}

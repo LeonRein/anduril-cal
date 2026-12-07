@@ -1,0 +1,47 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "selftest",
+ "run": 3,
+ "title": "App self test (short)",
+ "hash": "497da07a57865f70",
+ "hash8": 73,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T19:55:33+0100",
+ "finishedAt": "2026-12-03T19:57:10+0100",
+ "ok": true,
+ "summary": "2 of 2 sections recorded. Folder: selftest_2026-12-03T19-55-33",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333, "60": 16666666, "240": 4166666},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "hs video 1280x720 @240 fps"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "selftest-raw",
+   "file": "0-selftest-raw.json",
+   "video": null,
+   "status": "ok",
+   "notes": ["pixels of the ROI clip at a mean level of 0.49 (sat 6.67 %): the light spot is not uniform, the target is lowered to 0.39", "pixels of the ROI clip at a mean level of 0.49 (sat 6.68 %): the light spot is not uniform, the target is lowered to 0.39", "group 0: clipping (sat 2.30 %, peak 0.40): 16.667 ms ISO 65 -> 16.667 ms ISO 55", "pixels of the ROI clip at a mean level of 0.41 (sat 2.35 %): the light spot is not uniform, the target is lowered to 0.33", "pixels of the ROI clip at a mean level of 0.41 (sat 2.34 %): the light spot is not uniform, the target is lowered to 0.33", "S(main) corrected x1.37 after group 0", "S(main) corrected x0.32 after group 1"]
+  },
+  {
+   "index": 1,
+   "name": "selftest-hs",
+   "file": "1-selftest-hs.json",
+   "video": "1-selftest-hs.mp4",
+   "status": "ok",
+   "notes": []
+  }
+ ],
+ "headers": [
+  {"endNs": 4199063993327058, "run": 3, "section": 0, "hash8": 73, "tickHz": 64.38369, "accepted": true},
+  {"endNs": 4199096171255648, "run": 3, "section": 1, "hash8": 73, "tickHz": 64.20445, "accepted": true}
+ ],
+ "listenFiles": [],
+ "notes": []
+}

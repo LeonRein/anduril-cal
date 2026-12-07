@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 *.pyc
 app/sequences/
+# phone videos (240 fps sections): too big for git, kept locally
+*.mp4

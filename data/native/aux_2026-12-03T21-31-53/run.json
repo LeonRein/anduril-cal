@@ -1,0 +1,54 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "aux",
+ "run": 1,
+ "title": "Aux LEDs (red, green, blue)",
+ "hash": "cbcc91bcbc56c348",
+ "hash8": 203,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T21:31:53+0100",
+ "finishedAt": "2026-12-03T21:33:44+0100",
+ "ok": false,
+ "summary": "stopped by the user 0 of 3 sections recorded; aux-r: stopped. Folder: aux_2026-12-03T21-31-53",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "raw RAW10 2016x1136 @30 fps, black 64.0, white 1023, CFA GBRG; levels scaled x0.250"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "aux-r",
+   "file": "0-aux-r.json",
+   "video": null,
+   "status": "stopped",
+   "notes": ["stopped by the user", "S(r) corrected x0.76 after group 0"]
+  },
+  {
+   "index": 1,
+   "name": "aux-g",
+   "file": null,
+   "video": null,
+   "status": "not-recorded",
+   "notes": []
+  },
+  {
+   "index": 2,
+   "name": "aux-b",
+   "file": null,
+   "video": null,
+   "status": "not-recorded",
+   "notes": []
+  }
+ ],
+ "headers": [
+  {"endNs": 4204884149222211, "run": 1, "section": 0, "hash8": 203, "tickHz": 64.51443, "accepted": true}
+ ],
+ "listenFiles": ["listen-1.json"],
+ "notes": []
+}

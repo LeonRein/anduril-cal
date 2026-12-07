@@ -1,0 +1,46 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "high",
+ "run": 4,
+ "title": "Upper ramp and kick variants",
+ "hash": "c539775704499977",
+ "hash8": 197,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T20:40:38+0100",
+ "finishedAt": "2026-12-03T20:45:14+0100",
+ "ok": false,
+ "summary": "stopped by the user 1 of 2 sections recorded. Folder: high_2026-12-03T20-40-38",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333, "240": 4166666, "60": 16666666},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "listen YUV 640x480 @30 fps"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "switch-high",
+   "file": "0-switch-high.json",
+   "video": "0-switch-high.mp4",
+   "status": "ok",
+   "notes": ["hs: compensation steps of 0.17 EV are too coarse for 178-222: compensation -12"]
+  },
+  {
+   "index": 1,
+   "name": "kick-tune",
+   "file": null,
+   "video": null,
+   "status": "not-recorded",
+   "notes": []
+  }
+ ],
+ "headers": [
+  {"endNs": 4201766131045610, "run": 4, "section": 0, "hash8": 197, "tickHz": 64.05482, "accepted": true}
+ ],
+ "listenFiles": ["listen-2.json"],
+ "notes": []
+}
