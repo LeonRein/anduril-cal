@@ -19,8 +19,8 @@
   {
    "name": "white",
    "run": 3,
-   "title": "Aux white (colour balance, current, white table, warm-up)",
-   "hash": "23146fd2e7103dfa",
+   "title": "Aux white (colour balance, current, white table)",
+   "hash": "427f108d18f3eb6a",
    "file": "white.json"
   },
   {

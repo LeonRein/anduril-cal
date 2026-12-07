@@ -1,7 +1,7 @@
 """Aux white (anducal/white.py) on the synthetic white run (3C): a colorimetric synthetic camera and the
 balance model of synth.BALANCE_TRUTH (light proportional to the true current of each LED, the same
-range ratios for every colour), with a warm-up of the red LED for the drift sections. The analysis
-must recover the light against current, the colour of the table rows, each LED's share in a mix
+range ratios for every colour), with a warm-up of the red LED for the drift sections (in the white run until 2026-12-07; tested on its
+archived run file). The analysis must recover the light against current, the colour of the table rows, each LED's share in a mix
 (decomposition) and the warm-up."""
 
 import numpy as np
@@ -12,7 +12,7 @@ from anducal import balance as B
 from anducal.io import Recording
 from anducal.runs import load_run_file, section_timeline
 from anducal.white import analyze_white_section, is_white_section
-from conftest import run_file
+from conftest import LEGACY_RUNS, run_file
 
 BT = dict(synth.BALANCE_TRUTH)                                  # no warm-up
 BT_WARM = dict(synth.BALANCE_TRUTH, thermal={"r": (0.08, 20.0)})  # the red LED loses 8 % when warm
@@ -23,6 +23,12 @@ TICK_HZ = 62.8
 @pytest.fixture(scope="module")
 def run():
     return load_run_file(run_file("white"))
+
+
+@pytest.fixture(scope="module")
+def run_drift():
+    """the white run of 2026-12-07 with the warm-up sections"""
+    return load_run_file(LEGACY_RUNS / "white_23146fd2e7103dfa.json")
 
 
 def _index(run, name):
@@ -45,7 +51,7 @@ def _truth_xy(imax, cur, pwm):
 
 def test_sections(run):
     names = [s["name"] for s in run["sections"]]
-    assert names == ["aux-balance", "white-current", "white-table", "white-drift-1800", "white-drift-6500"]
+    assert names == ["aux-balance", "white-current", "white-table"]
     assert run["run"] == 3 and run["button"] == "3C"
 
 
@@ -98,8 +104,8 @@ def test_table(run):
 
 
 @pytest.mark.parametrize("name", ["white-drift-1800", "white-drift-6500"])
-def test_drift(run, name):
-    an, seq = _analyze(run, name, bt=BT_WARM)
+def test_drift(run_drift, name):
+    an, seq = _analyze(run_drift, name, bt=BT_WARM)
     (blk, d), = an["drift"].items()
     steps = seq["steps"]
     f = synth.thermal_factors(steps, synth.TRUTH, BT_WARM, TICK_HZ)

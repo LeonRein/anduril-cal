@@ -263,7 +263,7 @@ uv run synth.py ../runs/switch.json /tmp/switch-run --seed 1           # a synth
   LEDs alone x PWM / 255), CCT / Duv against the target, and the decomposition of the mix into the
   three LEDs (camera RGB of the LEDs alone as the basis, no colour matrix): each LED's light in the row
   (expected PWM / 255), and down the aux ramp against full (expected: the fork's units, i.e. its range
-  factors per colour), with the colour jump at each range switch. `white-drift-<K>`: light, CCT and
+  factors per colour), with the colour jump at each range switch. `white-drift-<K>` (white run until 2026-12-07): light, CCT and
   Δu'v' over about 2 minutes at full brightness, each LED's share (decomposition, 1 = start of the full
   phase) and the LEDs alone (probes), low level before / after. Synthetic: the balance model, with an
   optional warm-up per LED (`BALANCE_TRUTH["thermal"]`, `synth.thermal_factors`); tests in

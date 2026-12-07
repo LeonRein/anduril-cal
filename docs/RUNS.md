@@ -7,7 +7,7 @@ list of **sections**. The current runs:
 |---|---|---|---|
 | 1 | `1C` | `selftest` | `selftest-raw` (RAW 60 fps), `selftest-hs` (240 fps video); waits for `1C` before `selftest-hs` |
 | 2 | `2C` | `aux` | `aux-r`, `aux-g`, `aux-b` (aux LEDs red, green, blue; RAW 30 fps), one after another without a click; each starts with that LED's brightest step steady, so the app meters it |
-| 3 | `3C` | `white` | `aux-balance`, `white-current`, `white-table`, `white-drift-1800`, `white-drift-6500` (aux white; RAW 30 fps), one after another without a click, same setup as `aux` |
+| 3 | `3C` | `white` | `aux-balance`, `white-current`, `white-table` (aux white; RAW 30 fps), one after another without a click, same setup as `aux` |
 | 4 | `4C` | `main` | `main` (bright, on the card or a wall; RAW 60 fps), then a WAIT (paper on the head, `1C`), `mainlow` (dim; RAW 30 fps) |
 
 The order is that of a measurement session: the app check first, the two aux runs on the white card,
@@ -24,9 +24,9 @@ sources by `tools/sequences.py`, which converts colours to registers as `aw2016_
   green 12, blue 10 mA; the lower ranges at the fork's CUR), each candidate between two references.
 - `white-table`: the table rows at full aux brightness with the three LEDs alone; four rows (1800, 2700,
   4000, 6500 K) at the top level of each current range and the level above.
-- `white-drift-<K>`: one row at a low level (20 s), at full brightness (8 × 14 s in 1 s steps, each
-  followed by the LEDs alone), low again (20 s): the warm-up. One section per row, so the app meters
-  each row in its own setup window.
+- Until 2026-12-07 also `white-drift-1800` / `white-drift-6500` (warm-up at full brightness, about
+  2 min each): the first measurement found less than 0.3 % change, so they are left out
+  (`section_white_drift()` in `tools/sequences.py`; that run file is in `analysis/legacy_runs/`).
 
 Older runs (a single `calibration` run, and the time-resolved ramp switch tests `switch`, `high`,
 `kick`) were removed from the firmware; their run files are kept in `analysis/legacy_runs/` for

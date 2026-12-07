@@ -117,7 +117,7 @@ def test_run_cli(folders, tmp_path):
     for f in ("switch.json", "switch.md", "switch_switch-bright_profiles.png", "switch_switch-dim_ramps.png",
               "aux-r.json", "aux-g.md", "aux-b.json", "aux_combined.json", "aux_combined.md",
               "white_balance.json", "white_balance.md", "white-current.json", "white-current.md",
-              "white-table.json", "white-table.md", "white-drift-1800.md", "white-drift-6500.json",
+              "white-table.json", "white-table.md",
               "main.json", "mainlow.json", "ramp_combined.json", "ramp_combined.md",
               "selftest-raw.json", "selftest.md"):
         assert (out / f).stat().st_size > 1000, f

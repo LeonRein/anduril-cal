@@ -1058,10 +1058,11 @@ def build_runs(anduril):
                   [section_selftest_raw(ramp), section_selftest_hs(ramp)]),
         build_run(2, "aux", "Aux LEDs (red, green, blue)",
                   [section_aux_color(ramp, c) for c in "rgb"]),
-        build_run(3, "white", "Aux white (colour balance, current, white table, warm-up)",
+        # (the warm-up sections, section_white_drift(), were in it until 2026-12-07: the warm-up
+        # was below 0.3 %, so they are left out)
+        build_run(3, "white", "Aux white (colour balance, current, white table)",
                   [section_aux_balance(ramp, fa), section_white_current(ramp, fa),
-                   section_white_table(ramp, fa), section_white_drift(ramp, fa, 1800),
-                   section_white_drift(ramp, fa, 6500)]),
+                   section_white_table(ramp, fa)]),
         build_run(4, "main", "Main LED (bright, then dim)",
                   [section_main(ramp, wait_before=False), section_mainlow(ramp)]),
     ]
