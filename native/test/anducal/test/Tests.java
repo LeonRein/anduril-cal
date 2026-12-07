@@ -77,7 +77,7 @@ public final class Tests {
 
     static void testRunFiles() throws IOException {
         System.out.println("== run files");
-        for (String name : new String[]{"aux", "main", "selftest"}) {
+        for (String name : new String[]{"aux", "white", "main", "selftest"}) {
             RunFile r = Sim.load(name);
             check(r.name.equals(name), name + ": name");
             int ticks = 0;     // start_tick and total_ticks do not count the start wait (128 ticks)
@@ -275,7 +275,7 @@ public final class Tests {
         System.out.println("== exposure plans");
         SimCamera cam = new SimCamera(null, 1);
         Random rnd = new Random(5);
-        for (String name : new String[]{"aux", "main", "selftest"}) {
+        for (String name : new String[]{"aux", "white", "main", "selftest"}) {
             RunFile run = Sim.load(name);
             for (RunFile.Section s : run.sections) {
                 if (s.camera.isHs()) continue;
@@ -401,6 +401,13 @@ public final class Tests {
     static void testFullRuns() throws IOException {
         System.out.println("== full runs");
         long seed = 1000;
+        // -Dstress=<run name>: that run with 20 more seeds (the light's brightness differs per seed; a light too
+        // bright for the shortest exposure at the lowest ISO clips, and the planner does not mark the later
+        // groups as limited: aux and white fail that way on about a third of the seeds)
+        if (System.getProperty("stress") != null) {
+            for (int k = 0; k < 20; k++) fullRun(Sim.load(System.getProperty("stress")), 5000 + k, null);
+            return;
+        }
         for (String name : new String[]{"selftest", "main", "aux"}) {
             int n = "selftest".equals(name) ? 4 : 1;
             for (int k = 0; k < n; k++) fullRun(Sim.load(name), seed++, null);
@@ -419,6 +426,10 @@ public final class Tests {
         // as measured on a Pixel: manual exposure 5 frames late, ISO rounded by the sensor
         for (String name : new String[]{"selftest", "main", "aux"})
             fullRun(Sim.load(name), seed++, r -> { r.cam.manualDelay = 5; r.cam.roundIso = true; r.cam.dropProb = 0.0005; });
+        // the white run (3C): own seeds, so the runs above keep theirs
+        seed = 2000;
+        fullRun(Sim.load("white"), seed++, null);
+        fullRun(Sim.load("white"), seed++, r -> { r.cam.manualDelay = 5; r.cam.roundIso = true; r.cam.dropProb = 0.0005; });
     }
 
     interface RunSetup { void apply(Sim.Run r); }

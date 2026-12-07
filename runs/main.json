@@ -2,14 +2,14 @@
  "format": "anduril-cal-run",
  "version": 1,
  "name": "main",
- "run": 2,
- "button": "2C",
+ "run": 4,
+ "button": "4C",
  "title": "Main LED (bright, then dim)",
- "hash": "e097e118dd6afc82",
- "hash8": 224,
+ "hash": "3d99d7b79c7d0a11",
+ "hash8": 61,
  "tick_hz_nominal": 64,
  "start_wait_ticks": 128,
- "total_ticks": 22416,
+ "total_ticks": 22448,
  "table_bytes": 4601,
  "protocol": {
   "lead_dark": 32,
@@ -83,7 +83,6 @@
    "aim_ticks": 320,
    "header": {
     "bits": [
-     0,
      1,
      0,
      0,
@@ -91,18 +90,19 @@
      0,
      0,
      0,
-     1,
-     1,
-     1,
-     0,
-     0,
      0,
      0,
      0,
      1,
+     1,
+     1,
+     1,
      0,
      1,
-     1
+     1,
+     0,
+     0,
+     0
     ],
     "ticks": 404
    },
@@ -7476,16 +7476,6 @@
    "aim_ticks": 320,
    "header": {
     "bits": [
-     0,
-     1,
-     0,
-     0,
-     0,
-     0,
-     0,
-     1,
-     1,
-     1,
      1,
      0,
      0,
@@ -7495,11 +7485,21 @@
      0,
      1,
      0,
-     0
+     0,
+     1,
+     1,
+     1,
+     1,
+     0,
+     1,
+     0,
+     1,
+     1,
+     1
     ],
-    "ticks": 396
+    "ticks": 428
    },
-   "start_tick": 11541,
+   "start_tick": 11573,
    "trailer_ticks": 128,
    "groups": [
     {

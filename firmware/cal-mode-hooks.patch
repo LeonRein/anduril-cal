@@ -1,5 +1,5 @@
 diff --git a/ui/anduril/anduril.c b/ui/anduril/anduril.c
-index 97e087b..14a7914 100644
+index cd170d7..23a99fb 100644
 --- a/ui/anduril/anduril.c
 +++ b/ui/anduril/anduril.c
 @@ -154,6 +154,10 @@
@@ -23,9 +23,9 @@ index 97e087b..14a7914 100644
 +#endif
 +
  
- // runs one time at boot, when power is connected
- void setup() {
-@@ -259,7 +268,12 @@ void setup() {
+ // start the aux channel group at its default brightness
+ // (memorized_level is for the saved channel's group)
+@@ -270,7 +279,12 @@ void setup() {
              factory_reset();
          #endif
  
@@ -35,11 +35,11 @@ index 97e087b..14a7914 100644
 +        // calibration firmware: always the built-in settings, never ones
 +        // saved by other firmware in the EEPROM
 +        #endif
+         setup_channel_groups();
  
-         #ifdef USE_AUXRGB_RAMPED_CHANNELS
-         // start the aux channel group at its default brightness
+         #if defined(USE_MANUAL_MEMORY) && defined(USE_MANUAL_MEMORY_TIMER)
 diff --git a/ui/anduril/off-mode.c b/ui/anduril/off-mode.c
-index ae893c6..ac6c5b3 100644
+index ded9255..57a2b55 100644
 --- a/ui/anduril/off-mode.c
 +++ b/ui/anduril/off-mode.c
 @@ -16,6 +16,18 @@ void off_state_set_level(uint8_t level);

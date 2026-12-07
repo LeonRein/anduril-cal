@@ -3,25 +3,32 @@
  "version": 1,
  "runs": [
   {
-   "name": "aux",
+   "name": "selftest",
    "run": 1,
-   "title": "Aux LEDs (colour balance, red, green, blue)",
-   "hash": "cb61aa2039436575",
+   "title": "App self test (short)",
+   "hash": "53f7c38ec208bbb2",
+   "file": "selftest.json"
+  },
+  {
+   "name": "aux",
+   "run": 2,
+   "title": "Aux LEDs (red, green, blue)",
+   "hash": "e179e88db8b9e9bc",
    "file": "aux.json"
   },
   {
-   "name": "main",
-   "run": 2,
-   "title": "Main LED (bright, then dim)",
-   "hash": "e097e118dd6afc82",
-   "file": "main.json"
+   "name": "white",
+   "run": 3,
+   "title": "Aux white (colour balance, current, white table, warm-up)",
+   "hash": "23146fd2e7103dfa",
+   "file": "white.json"
   },
   {
-   "name": "selftest",
-   "run": 3,
-   "title": "App self test (short)",
-   "hash": "497da07a57865f70",
-   "file": "selftest.json"
+   "name": "main",
+   "run": 4,
+   "title": "Main LED (bright, then dim)",
+   "hash": "3d99d7b79c7d0a11",
+   "file": "main.json"
   }
  ]
 }

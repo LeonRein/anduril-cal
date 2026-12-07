@@ -44,10 +44,11 @@
 #endif
 // the RTC PIT ticks at 64 Hz (32768 Hz / 512); TICKS_PER_SECOND says 62
 #define CAL_TICK_HZ         64
-// aux LED current limits per color (mA): the most the stock firmware uses
-// (red CUR 15 at 30 mA, green CUR 4 at 30 mA, blue CUR 5 at 30 mA)
+// aux LED current limits per color (mA): the most the light's own firmware
+// uses, stock (red CUR 15 at 30 mA, green CUR 4, blue CUR 5) or the fork's
+// color balance 15:6:3 (green CUR 6 at 30 mA = 12 mA)
 #define CAL_AUX_MAX_MA_R    30
-#define CAL_AUX_MAX_MA_G    8
+#define CAL_AUX_MAX_MA_G    12
 #define CAL_AUX_MAX_MA_B    10
 // temperatures are Anduril's MCU reading, which is about 2 C low in the
 // emulator (it subtracts 275 instead of 273, and truncates); on a real chip

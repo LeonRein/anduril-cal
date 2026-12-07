@@ -62,9 +62,13 @@ PARAM_BYTES = {END: 0, DARK: 0, MAIN: 3, AUX: 6, LEVEL: 2, WAIT: 0, RAMP: 3, REP
 KIND_NAMES = {DARK: "dark", MAIN: "main", AUX: "aux", LEVEL: "level", WAIT: "wait"}
 V10, V25 = 0, 1
 IMAX_CODE = {15: 0b00, 30: 0b01, 5: 0b10, 10: 0b11}   # GCR2.IMAX
-# highest aux LED current per color, in mA: what the stock firmware uses at most
-# (red CUR 15 at 30 mA, green CUR 4 at 30 mA, blue CUR 5 at 30 mA); same as cal-mode.c
-AUX_MAX_MA = (30, 8, 10)
+# highest aux LED current per color, in mA (same as cal-mode.c): the most the light's own firmware
+# uses, the stock one (red 30, green 8, blue 10 mA: CUR 15 / 4 / 5 at the 30 mA range) or the fork's
+# colour balance 15:6:3 (green 12 mA); never more
+AUX_MAX_MA = (30, 12, 10)
+# the stock firmware's per-colour maximum: the aux run (2C) measures each LED up to this, as on
+# 2026-12-03 (the white run, 3C, goes up to AUX_MAX_MA)
+STOCK_MAX_MA = (30, 8, 10)
 
 # LEVEL methods: how the change of power path / Vref into the step's level is done
 METHODS = {
@@ -174,18 +178,22 @@ def check_aux(imax, cur, pwm):
 
 # ---- the Lume10 ramp ----
 
+def define_values(text, name):
+    """the comma separated values of a #define (on its line and its backslash continuation lines)"""
+    lines = text.splitlines()
+    i = next(n for n, l in enumerate(lines) if re.match(r"\s*#define\s+%s\b" % name, l))
+    body = [re.sub(r"^\s*#define\s+%s" % name, "", lines[i])]
+    while lines[i].rstrip().endswith("\\"):
+        i += 1
+        body.append(lines[i])
+    body = [re.sub(r"//.*", "", l).replace("\\", " ") for l in body]
+    return [v.strip() for v in " ".join(body).split(",") if v.strip()]
+
+
 def read_ramp(anduril):
     """main LED ramp of the fork's Lume10 build: level -> (path, vref, dac)"""
     text = (pathlib.Path(anduril) / "hw/fireflies/lume10/anduril.h").read_text()
-    lines = text.splitlines()
-    def table(name):
-        # the #define line and its backslash continuation lines
-        i = next(n for n, l in enumerate(lines) if re.match(r"#define\s+%s\b" % name, l))
-        body = []
-        while lines[i].rstrip().endswith("\\"):
-            i += 1
-            body.append(re.sub(r"//.*", "", lines[i]).replace("\\", " "))
-        return [v.strip() for v in " ".join(body).split(",") if v.strip()]
+    table = lambda name: define_values(text, name)
     dac = [int(v) for v in table("PWM1_LEVELS")]
     vrefs = {"V10": V10, "V25": V25}
     tokens = table("PWM2_LEVELS")
@@ -200,6 +208,70 @@ def read_ramp(anduril):
         path = 3 if level >= p3 else 2 if level >= p2 else 1
         ramp[level] = (path, vref[level - 1], dac[level - 1])
     return ramp
+
+
+# ---- the fork's aux LED settings (aw2016): colour balance, current ranges, aux ramp, white table ----
+
+AW2016_IMAX = (5, 10, 15, 30)     # current ranges, lowest first (aw2016_range_current[])
+
+
+def read_fork_aux(anduril):
+    """the Lume10 build's aux settings, from the fork's sources: colour balance (CUR r, g, b), full scale
+    of each current range per colour (aw2016 units), the aux ramp (PWM3_LEVELS, units), the white table
+    (rows r, g, b in units, warmest first) and its colour temperatures (from the comment above it)"""
+    a = pathlib.Path(anduril)
+    hw = (a / "hw/fireflies/lume10/anduril.h").read_text()
+    lib = (a / "lib/aw2016/aw2016.h").read_text()
+    if re.search(r"#define\s+AW2016_WHITE_TABLE", hw):
+        raise ValueError("the Lume10 hwdef has its own AW2016_WHITE_TABLE: read it from there")
+    units_max = int(re.search(r"#define\s+AW2016_UNITS_MAX\s+(\d+)", lib).group(1))
+    num = lambda v: units_max if v == "AW2016_UNITS_MAX" else int(v)
+    cal = tuple(int(re.search(r"#define\s+AW2016_ACTIVE_CAL_%s\s+(\d+)" % c, hw).group(1)) for c in "RGB")
+    ranges = tuple(tuple(num(v) for v in define_values(hw, f"AW2016_RANGE_UNITS_{c}")) for c in "RGB")
+    ramp = [int(v) for v in define_values(hw, "PWM3_LEVELS")]
+    flat = [int(v.strip("{} ")) for v in define_values(lib, "AW2016_WHITE_TABLE")]
+    table = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+    m = re.search(r"//\s*CCT \(K\):\s*([\d,\s]+)\n#ifndef AW2016_WHITE_TABLE", lib)
+    cct = [int(v) for v in m.group(1).replace(",", " ").split()]
+    if len(cct) != len(table) or any(len(r) != len(AW2016_IMAX) for r in ranges) or ramp[-1] != units_max:
+        raise ValueError("unexpected aw2016 white table / range units / aux ramp in the fork")
+    return dict(cal=cal, ranges=ranges, ramp=ramp, table=table, cct=cct, units_max=units_max)
+
+
+def fork_pick_range(fa, units):
+    """aw2016_pick_range(): the lowest range in which every colour fits (with its 1.2 % margin)"""
+    for k in range(len(AW2016_IMAX) - 1):
+        if all(u <= f[k] + (f[k] >> 7) + (f[k] >> 8) for u, f in zip(units, fa["ranges"])):
+            return k
+    return len(AW2016_IMAX) - 1
+
+
+def fork_registers(fa, units):
+    """aw2016_show(): (IMAX mA, CUR r/g/b, PWM r/g/b) for a colour in aw2016 units"""
+    k = fork_pick_range(fa, units)
+    pwm = []
+    for u, f in zip(units, fa["ranges"]):
+        full = f[k]
+        pwm.append((min(u, full) * 255 + (full >> 1)) // full)
+    return AW2016_IMAX[k], fa["cal"], tuple(pwm)
+
+
+def fork_white_units(fa, row, level):
+    """set_level_auxrgb_cct() at a white table row (no interpolation) and a 1-based aux ramp level"""
+    v = fa["ramp"][level - 1]
+    div = fa["ramp"][-1] * 255
+    return tuple((a * 255 * v + (div >> 1)) // div for a in fa["table"][row])
+
+
+def fork_range_tops(fa, row):
+    """per current range below the top one: the highest aux ramp level the white row still shows in it"""
+    tops = []
+    for k in range(len(AW2016_IMAX) - 1):
+        lv = [l for l in range(1, len(fa["ramp"]) + 1)
+              if fork_pick_range(fa, fork_white_units(fa, row, l)) == k]
+        if lv:
+            tops.append(max(lv))
+    return tops
 
 
 # ---- sections ----
@@ -368,9 +440,10 @@ AUX_COLORS = {"r": (0, "red"), "g": (1, "green"), "b": (2, "blue")}
 BALANCE_CUR = (15, 4, 5)   # the stock firmware's white balance at the 30 mA range (r, g, b)
 
 
-def section_aux_balance(ramp):
+def section_aux_balance(ramp, fa):
     """the three LEDs next to each other and together (white), in the same exposure, for their
-    relative brightness and colour (XYZ from the camera's colour matrices) and the colour balance"""
+    relative brightness and colour (XYZ from the camera's colour matrices) and the colour balance:
+    at the stock balance (as on 2026-12-03), at the fork's balance and at equal currents"""
     s = Section("aux-balance", "Aux LEDs (colour balance)",
                 "Aux LEDs: the light head a few cm from the white card, aux LEDs pointing at it. "
                 "Best with a card without optical brighteners (they glow under blue).",
@@ -391,6 +464,10 @@ def section_aux_balance(ramp):
     s.block = "balance-max"
     cycle(30, BALANCE_CUR, 255, "max")
     s.gap()
+    # at the fork's colour balance (30 mA range, CUR AW2016_ACTIVE_CAL_*: 15:6:3, green 12 mA)
+    s.block = "balance-fork"
+    cycle(30, fa["cal"], 255, "fork")
+    s.gap()
     # at the 5 mA range, every LED at CUR 15 (equal current: the LEDs' own efficiency)
     s.block = "balance-5ma"
     cycle(5, (15, 15, 15), 255, "5mA")
@@ -398,9 +475,9 @@ def section_aux_balance(ramp):
     return s
 
 
-def aux_max_cur(i, imax):
-    """highest CUR for LED i at IMAX imax within the stock maximum (AUX_MAX_MA)"""
-    return min(15, AUX_MAX_MA[i] * 15 // imax)
+def aux_max_cur(i, imax, limits=STOCK_MAX_MA):
+    """highest CUR for LED i at IMAX imax within `limits` (mA per colour; default the stock maximum)"""
+    return min(15, limits[i] * 15 // imax)
 
 
 def section_aux_color(ramp, color):
@@ -480,6 +557,127 @@ def section_aux_color(ramp, color):
             one(True, lo, curmax, 255, "ref", ref=f"{lo}mA")
             one(True, hi, curmax, q, "cand", q=q)
         one(True, lo, curmax, 255, "ref", ref=f"{lo}mA")
+        s.gap()
+    return s
+
+
+# ---- run 3: aux white (the fork's white channel and what it is made of) ----
+
+WHITE_SETUP = ("Aux LEDs: the light head a few cm from the white card, aux LEDs pointing at it. "
+               "Best with a card without optical brighteners (they glow under blue).")
+WHITE_CAMERA = dict(mode="raw", fps=30, pwm_ms=4, channel="max")
+
+
+def _fork_step(s, fa, units, tag, ticks=STEP, **info):
+    """an aux step as the fork shows `units` (aw2016_show(): range, balance, PWM)"""
+    imax, cur, pwm = fork_registers(fa, units)
+    s.aux(True, imax, cur, pwm, tag, ticks=ticks, units=list(units), **info)
+
+
+def _single(fa, i, imax, cur_i, pwm_i):
+    c, p = [0, 0, 0], [0, 0, 0]
+    c[i], p[i] = cur_i, pwm_i
+    return imax, tuple(c), tuple(p)
+
+
+def _white_rows(fa, ccts):
+    """table rows nearest to these colour temperatures (no repeats)"""
+    rows = []
+    for k in ccts:
+        r = min(range(len(fa["cct"])), key=lambda i: abs(fa["cct"][i] - k))
+        if r not in rows:
+            rows.append(r)
+    return rows
+
+
+def section_white_current(ramp, fa):
+    """each LED alone, light and colour against its current: the 30 mA range with CUR 1 up to the
+    limit (AUX_MAX_MA: red 30, green 12, blue 10 mA), and the lower ranges at the fork's CUR (the
+    currents the aux ramp uses when dimmer). Every candidate alternates with the reference (the LED
+    at the fork's full current), so slow drift cancels in the ratio."""
+    s = Section("white-current", "Aux LEDs (light and colour vs current)", WHITE_SETUP, WHITE_CAMERA, ramp)
+    cal = fa["cal"]
+    s.set_ref("aux", linear=True, imax=30, cur=(cal[0], 0, 0), pwm=(255, 0, 0))
+    for i, (color, (_, cname)) in enumerate(AUX_COLORS.items()):
+        s.block = f"current-{color}"
+        ref = _single(fa, i, 30, cal[i], 255)
+        cands = [(30, c) for c in range(1, aux_max_cur(i, 30, AUX_MAX_MA) + 1)]
+        cands += [(AW2016_IMAX[k], cal[i]) for k in range(len(AW2016_IMAX) - 1)]
+        for k in range(2):
+            for imax, c in cands:
+                s.aux(True, *ref, "ref", led_name=cname, ma=30 * cal[i] / 15, rep_k=k)
+                rng = AW2016_IMAX.index(imax) if c == cal[i] else None
+                s.aux(True, *_single(fa, i, imax, c, 255), "cand", led_name=cname, ma=imax * c / 15, rep_k=k,
+                      **({} if rng is None else dict(
+                          range_ma=imax, fork_ratio=fa["ranges"][i][rng] / fa["ranges"][i][-1])))
+        s.aux(True, *ref, "ref", led_name=cname, ma=30 * cal[i] / 15)
+        s.gap()
+    return s
+
+
+def section_white_table(ramp, fa):
+    """the fork's white table: every row at full aux brightness, with the three LEDs alone at full
+    (their sum, scaled by PWM, predicts each row); then some rows down the aux ramp, at the top level
+    of each current range and the level above it (the colour at every range switch)"""
+    s = Section("white-table", "Aux white (the white table)", WHITE_SETUP, WHITE_CAMERA, ramp)
+    top = len(fa["ramp"])
+    n = len(fa["table"])
+    imax, cur, pwm = fork_registers(fa, fa["table"][-1])
+    s.set_ref("aux", linear=True, imax=imax, cur=cur, pwm=pwm)
+    s.block = "table-full"
+    for k in range(3):
+        for i, (color, (_, cname)) in enumerate(AUX_COLORS.items()):
+            s.aux(True, *_single(fa, i, 30, fa["cal"][i], 255), "single", led_name=cname, rep_k=k)
+        order = range(n) if k % 2 == 0 else range(n - 1, -1, -1)
+        for r in order:
+            _fork_step(s, fa, fork_white_units(fa, r, top), "row", row=r, cct=fa["cct"][r], level=top, rep_k=k)
+    s.gap()
+    s.block = "table-levels"
+    rows = _white_rows(fa, (1800, 2700, 4000, 6500))
+    for k in range(3):
+        for r in rows:
+            levels = sorted({lv for t_ in fork_range_tops(fa, r) for lv in (t_, t_ + 1)} | {top})
+            for lv in levels:
+                u = fork_white_units(fa, r, lv)
+                _fork_step(s, fa, u, "row-level", row=r, cct=fa["cct"][r], level=lv,
+                           range_ma=AW2016_IMAX[fork_pick_range(fa, u)], rep_k=k)
+    s.gap()
+    return s
+
+
+DRIFT_LOW_S = 20        # before and after: the row at the top of the 5 mA range (LEDs nearly cold)
+DRIFT_BLOCKS = 8        # full brightness: this many blocks of DRIFT_BLOCK_S s, each ending with probes
+DRIFT_BLOCK_S = 14
+
+
+def section_white_drift(ramp, fa, target_cct):
+    """warm-up of one white row (the table row nearest target_cct): first at a low level (the LEDs cool
+    down), then at full brightness for about 2 minutes in 1 s steps, with the LEDs alone (same PWM as in
+    the row) every 15 s: which LED changes how much while it warms up, then low again (cooling).
+    One section per row, so the app meters each row in its own setup window."""
+    top = len(fa["ramp"])
+    rows = _white_rows(fa, (target_cct,))
+    cct = fa["cct"][rows[0]]
+    s = Section(f"white-drift-{cct}", f"Aux white {cct} K (warm-up drift)", WHITE_SETUP, WHITE_CAMERA, ramp)
+    imax, cur, pwm = fork_registers(fa, fa["table"][rows[0]])
+    s.set_ref("aux", linear=True, imax=imax, cur=cur, pwm=pwm)
+    for r in rows:
+        s.block = f"drift-{cct}"
+        low = fork_white_units(fa, r, fork_range_tops(fa, r)[0])
+        full = fork_white_units(fa, r, top)
+        f_imax, f_cur, f_pwm = fork_registers(fa, full)
+        for k in range(DRIFT_LOW_S):
+            _fork_step(s, fa, low, "low", ticks=64, row=r, cct=cct, phase="before", t_s=k)
+        s.repeat_begin()
+        for k in range(DRIFT_BLOCK_S):
+            _fork_step(s, fa, full, "full", ticks=64, row=r, cct=cct, phase="full", t_s=k)
+        for i, (color, (_, cname)) in enumerate(AUX_COLORS.items()):
+            if f_pwm[i]:
+                s.aux(True, *_single(fa, i, f_imax, f_cur[i], f_pwm[i]), "probe", led_name=cname, row=r,
+                      cct=cct, phase="full")
+        s.repeat_end(DRIFT_BLOCKS)
+        for k in range(DRIFT_LOW_S):
+            _fork_step(s, fa, low, "low", ticks=64, row=r, cct=cct, phase="after", t_s=k)
         s.gap()
     return s
 
@@ -849,16 +1047,23 @@ def c_table(run):
 
 def build_runs(anduril):
     ramp = read_ramp(anduril)
+    fa = read_fork_aux(anduril)
     # The standard runs. The time-resolved switch tests (switch, kick, high) found one dip in the
     # Lume10 ramp (power path 1 -> 2 at level 5 -> 6, driver behaviour, see docs); their builders
     # stay here, their run files are archived in analysis/legacy_runs/ for those recordings.
+    # in the order of a measurement session: app self test, aux LEDs alone, aux white (both on the
+    # white card), main LED last (its own setup)
     return [
-        build_run(1, "aux", "Aux LEDs (colour balance, red, green, blue)",
-                  [section_aux_balance(ramp)] + [section_aux_color(ramp, c) for c in "rgb"]),
-        build_run(2, "main", "Main LED (bright, then dim)",
-                  [section_main(ramp, wait_before=False), section_mainlow(ramp)]),
-        build_run(3, "selftest", "App self test (short)",
+        build_run(1, "selftest", "App self test (short)",
                   [section_selftest_raw(ramp), section_selftest_hs(ramp)]),
+        build_run(2, "aux", "Aux LEDs (red, green, blue)",
+                  [section_aux_color(ramp, c) for c in "rgb"]),
+        build_run(3, "white", "Aux white (colour balance, current, white table, warm-up)",
+                  [section_aux_balance(ramp, fa), section_white_current(ramp, fa),
+                   section_white_table(ramp, fa), section_white_drift(ramp, fa, 1800),
+                   section_white_drift(ramp, fa, 6500)]),
+        build_run(4, "main", "Main LED (bright, then dim)",
+                  [section_main(ramp, wait_before=False), section_mainlow(ramp)]),
     ]
 
 

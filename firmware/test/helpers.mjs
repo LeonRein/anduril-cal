@@ -19,6 +19,9 @@ const LED = { r: 1, g: 0, b: 2 };  // aw2016 LED index per color (hwdef AW_*_CH)
 export const MAX_PATH3_DAC = 24;
 export const MAX_UNITS = MAX_PATH3_DAC / 1023 * 1024 * 132;
 export const MAX_LEVEL = 53;
+// aux LED current limits (mA, at PWM 255): the most the light's own firmware uses (cal-mode.c)
+export const AUX_MAX_MA = { r: 30, g: 12, b: 10 };
+const IMAX_MA = { 0: 15, 1: 30, 2: 5, 3: 10 };  // GCR2.IMAX code -> mA
 // limit states shorter than this are the intermediate states of one change
 // (hwdef set_level_udrf(): DAC, Vref, then the power path pins one by one)
 export const MAX_TRANSIENT_S = 20e-6;
@@ -380,6 +383,9 @@ export function checkStep(b, st, where) {
     ['r', 'g', 'b'].forEach((c, i) => {
       assert.equal(reg[0x31 + LED[c]] & 0x1f, st.cur[i], `${where}: CUR ${c}, manual mode`);
       assert.equal(reg[0x34 + LED[c]], st.pwm[i], `${where}: PWM ${c}`);
+      // a lit LED's current (range x CUR / 15) stays within its limit
+      const ma = IMAX_MA[reg[0x04] & 3] * (reg[0x31 + LED[c]] & 0x0f) / 15;
+      if (reg[0x34 + LED[c]]) assert.ok(ma <= AUX_MAX_MA[c] + 1e-9, `${where}: ${c} at ${ma} mA`);
     });
   } else {
     assert.fail(`${where}: unknown kind ${st.kind}`);

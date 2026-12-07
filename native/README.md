@@ -32,8 +32,8 @@ duration, and what you will have to do.
 1. Set up light, white card and phone as the run's first section says (see
    [docs/MEASURING.md](../docs/MEASURING.md)). Dark room.
 2. Tap the run. The app starts the camera and listens.
-3. Press the button shown on the card on the light: `1C` aux LEDs, `2C` main LED, `3C` app self
-   test.
+3. Press the button shown on the card on the light: `1C` app self test, `2C` aux LEDs, `3C` aux
+   white, `4C` main LED.
 4. The light first stays on steadily for 5 s: aim the camera so the light spot fills the square
    in the middle of the preview. Then keep everything still.
 5. From here on the app follows the light by itself, also from one section to the next. Only

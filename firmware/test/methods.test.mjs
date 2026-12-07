@@ -97,11 +97,11 @@ const BAD = [
   ['MAIN path 3 above DAC 24', [[MAIN, T, 3, 25, 0]], 0],
   ['MAIN path 4', [[MAIN, T, 4, 1, 0]], 0],
   ['MAIN DAC 1024', [[MAIN, T, 2, 0, 4]], 0],
-  ['aux above the current limit', [[AUX, T, 0x01, 0x05, 0, 0, 255, 0]], 0],
+  ['aux above the current limit', [[AUX, T, 0x01, 0x07, 0, 0, 255, 0]], 0],  // green 14 mA
   ['zero ticks', [[DARK, T], [DARK, 0]], 1],
   ['an unknown kind', [[DARK, T], [9, T]], 1],
   ['AUX1 with LED 3', [[AUX1, T, 0x82, 0x3f, 255]], 0],
-  ['AUX1 above the current limit', [[DARK, T], [AUX1, T, 0x01, 0x15, 255]], 1],
+  ['AUX1 above the current limit', [[DARK, T], [AUX1, T, 0x01, 0x17, 255]], 1],  // green 14 mA
   ['a REPEAT jumping before the table', [[DARK, T], [REPEAT, 1, 1, 3, 0]], 1],
   // inner REPEAT (replays the first DARK), then an outer one around it
   ['nested REPEATs', [[DARK, T], [REPEAT, 1, 1, 2, 0], [DARK, T], [REPEAT, 1, 1, 9, 0]], 4],
