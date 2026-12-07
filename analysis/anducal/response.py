@@ -18,7 +18,7 @@ continued linearly (flagged). The fit covariance gives the curve's own uncertain
 
 import numpy as np
 
-from .io import AUX, LEDS, MAIN, aux_led, is_probe
+from .io import AUX, LEDS, LEVEL, MAIN, aux_led, is_aux, is_probe
 
 MIN_SIGNAL = 0.3        # camera counts above dark
 MIN_SNR = 4.0
@@ -184,33 +184,40 @@ def ruler_groups(seq, step_mask=None):
             q, c = s["pwm"][led], s["cur"][led]
             if q > 0:
                 groups.setdefault((s["block"], f"{s['imax']}mA", f"{LEDS[led].upper()}{c}"), []).append((i, q))
-        elif s["kind"] == MAIN and s["path"] in (1, 2) and s["dac"] > 0:   # path 3 has an offset
+        elif s["kind"] in (MAIN, LEVEL) and s["path"] in (1, 2) and s["dac"] > 0:   # path 3 has an offset
             # main: one group per path and Vref across all blocks (a single block does not span
             # enough range; the main LED at these low currents does not drift noticeably)
             groups.setdefault(("all", f"path{s['path']}", "2.5V" if s["vref"] else "1.024V"),
                               []).append((i, s["dac"]))
     groups = {k: v for k, v in groups.items() if len({x for _, x in v}) >= 2}
     primary = PRIMARY.get(seq["name"])
+    if primary is None and is_aux(seq["name"]) and len(seq["name"]) == 5:      # aux-r / aux-g / aux-b
+        primary = ("ruler-pwm", "5mA", f"{seq['name'][-1].upper()}15")
     if primary not in groups and groups:
         primary = max(groups, key=lambda k: (len(groups[k]), max(x for _, x in groups[k])))
     return groups, primary
 
 
-def point_valid(stats, i):
+def point_valid(stats, i, min_signal=MIN_SIGNAL):
     dy = stats["signal"][i]
     se = np.hypot(stats["sem"][i], stats["dark_sem"][i])
     return (stats["n"][i] >= 2 and not stats["saturated"][i] and np.isfinite(dy)
-            and dy > MIN_SIGNAL and dy > MIN_SNR * se)
+            and dy > min_signal and dy > MIN_SNR * se)
 
 
-def build_response(seq, stats, fit_drift=None, step_mask=None, extra_groups=None):
+def build_response(seq, stats, fit_drift=None, step_mask=None, extra_groups=None, linear=False):
     """fit the camera response; returns (Curve, info with the ruler points per group).
     fit_drift (default: main LED sequences only, where ruler groups span several blocks): fit a common
     linear LED drift over the sequence; light values then refer to the sequence start.
     step_mask: use only these steps (one camera channel). extra_groups: more ruler groups
-    {key: [(step index, x), ...]} (main: path 3 with x = DAC - fitted offset)."""
+    {key: [(step index, x), ...]} (main: path 3 with x = DAC - fitted offset).
+    linear: raw sensor values (native app): the response is the identity, only the units (scale of
+    the primary ruler) and the other groups' scales are fitted; the ruler residuals are a linearity
+    check (see build_linear_response)."""
     if fit_drift is None:
-        fit_drift = seq["name"] != "aux"
+        fit_drift = not is_aux(seq["name"])
+    if linear:
+        return build_linear_response(seq, stats, fit_drift, step_mask, extra_groups)
     groups, primary = ruler_groups(seq, step_mask)
     groups.update(extra_groups or {})
     if not groups:
@@ -277,18 +284,164 @@ def build_response(seq, stats, fit_drift=None, step_mask=None, extra_groups=None
     return curve, info
 
 
-def linearize(curve, stats):
-    """linear light, its standard error and flags for every step"""
+def linearize(curve, stats, min_signal=None):
+    """linear light, its standard error and flags for every step (min_signal: camera counts above
+    dark; default MIN_SIGNAL, none for the identity response of raw recordings)"""
+    if min_signal is None:
+        min_signal = 0.0 if getattr(curve, "linear", False) else MIN_SIGNAL
     dy = stats["signal"]
     se = np.hypot(stats["sem"], stats["dark_sem"])
     s = curve(dy)
     sig = s * np.abs(curve.dlog_s_dy(dy)) * se          # camera noise of this step
     sig_curve = s * curve.sigma_log(dy)                 # uncertainty of the response curve
     valid = ((stats["n"] >= 2) & ~stats["saturated"] & np.isfinite(dy)
-             & (dy > MIN_SIGNAL) & (dy > MIN_SNR * se))
+             & (dy > min_signal) & (dy > MIN_SNR * se))
     below = dy < curve.dy_min * np.exp(-RANGE_MARGIN)
     above = dy > curve.dy_max * np.exp(RANGE_MARGIN)
     # valid: usable for comparisons (near equality the curve only has to be locally monotone);
     # valid_abs: also usable as an absolute light value (inside the ruler range)
     return dict(s=s, sigma=sig, sigma_curve=sig_curve, valid=valid, valid_abs=valid & ~below & ~above,
                 below_ruler=below, above_ruler=above)
+
+
+# ---------------- raw (linear) recordings: identity response ----------------
+
+class LinearCurve:
+    """the identity response of a raw sensor: s = exp(c) dy (c: the units of the primary ruler group,
+    0 without rulers: camera linear units). Same interface as Curve; valid at any level (no ruler
+    range: dy_min 0, dy_max inf)."""
+    linear = True
+
+    def __init__(self, c=0.0, sigma_c=0.0):
+        self.beta = np.array([float(c)])
+        self.cov = np.array([[float(sigma_c) ** 2]])
+        self.dy_min, self.dy_max = 0.0, np.inf
+
+    def rows(self, u):
+        return np.ones((len(np.atleast_1d(u)), 1))
+
+    def drows(self, u):
+        return np.zeros((len(np.atleast_1d(u)), 1))
+
+    def log_s(self, dy):
+        dy = np.asarray(dy, dtype=float)
+        return np.log(np.where(dy > 0, dy, np.nan)) + self.beta[0]
+
+    def sigma_log(self, dy):
+        dy = np.asarray(dy, dtype=float)
+        return np.where(dy > 0, np.sqrt(self.cov[0, 0]), np.nan)
+
+    def __call__(self, dy):
+        return np.exp(self.log_s(dy))
+
+    def dlog_s_dy(self, dy):
+        dy = np.asarray(dy, dtype=float)
+        return 1.0 / np.where(dy > 0, dy, np.nan)
+
+    def slope(self, u):
+        return np.ones(len(np.atleast_1d(u)))
+
+
+def build_linear_response(seq, stats, fit_drift=False, step_mask=None, extra_groups=None):
+    """raw recordings: log s = log dy + c with the primary ruler group's scale 1 (units as in
+    build_response), every other ruler group's scale and (fit_drift) a common linear LED drift fitted
+    by weighted least squares. The residuals of the ruler points are the deviation from linearity;
+    `linearity` gives per group the slope of log dy over log x (1 = linear) and the largest residual.
+    Without usable rulers: c = 0 (camera linear units, units_absolute false).
+    Run files with exposure groups: a ruler group spanning several exposure groups is split (key + the
+    exposure group "gN"), so that no camera gain ratio between exposure groups is assumed (they are
+    checked by measure.group_links); the units are those of the largest part of the primary group."""
+    groups, primary = ruler_groups(seq, step_mask)
+    groups.update(extra_groups or {})
+    split = {}
+    for key, members in groups.items():
+        eg = {seq["steps"][i].get("group") for i, _ in members}
+        if len(eg) > 1 and None not in eg:
+            for i, x in members:
+                split.setdefault(tuple(key) + (f"g{seq['steps'][i]['group']}",), []).append((i, x))
+        else:
+            split[key] = members
+    if len(split) != len(groups) and primary is not None:
+        parts = [k for k in split if tuple(k[:len(primary)]) == tuple(primary)]
+        if parts:
+            primary = max(parts, key=lambda k: (len({x for _, x in split[k]}), len(split[k])))
+    groups = split
+    pts = {}
+    for key, members in groups.items():
+        ok = [(i, x) for i, x in members if point_valid(stats, i, min_signal=0.0)]
+        if len({x for _, x in ok}) >= 2:
+            pts[key] = ok
+    base = dict(primary=list(primary) if primary else None, linear=True, knots=None, skipped=[])
+    if not pts:
+        return LinearCurve(), dict(base, primary_used=None, units_absolute=False, groups=[],
+                                   dy_range=None, chi2_reduced=None, led_drift=None, ruler_rms_rel=None,
+                                   linearity=[], units="camera linear units (no usable ruler steps)")
+    primary_used = primary if primary in pts else max(pts, key=lambda k: (len(pts[k]), np.ptp([x for _, x in pts[k]])))
+    if primary is not None and tuple(primary_used[:3]) == tuple(primary[:3]):
+        primary = primary_used
+    order = [primary_used] + [k for k in pts if k != primary_used]
+    idx, x, gid = [], [], []
+    for g, key in enumerate(order):
+        for i, xx in pts[key]:
+            idx.append(i); x.append(xx); gid.append(g)
+    idx, x, gid = np.array(idx), np.array(x, dtype=float), np.array(gid)
+    dy = stats["signal"][idx]
+    se = np.hypot(stats["sem"][idx], stats["dark_sem"][idx])
+    sig = np.maximum(se / dy, 2e-4)
+    tm = stats["t_mid"]
+    tau = (tm[idx] - tm[0]) / (tm[-1] - tm[0]) if fit_drift else None
+    # unknowns: c, c_1 .. c_{G-1}, (delta);  c - c_g - delta tau = log x - log dy
+    G = len(order)
+    A = np.zeros((len(idx), G + (1 if fit_drift else 0)))
+    A[:, 0] = 1.0
+    for j, g in enumerate(gid):
+        if g > 0:
+            A[j, g] = -1.0
+    if fit_drift:
+        A[:, -1] = -tau
+    y = np.log(x) - np.log(dy)
+    M = A / sig[:, None]
+    rhs = y / sig
+    if fit_drift:
+        prior = np.zeros((1, A.shape[1]))
+        prior[0, -1] = 1 / DRIFT_PRIOR
+        M = np.vstack([M, prior])
+        rhs = np.concatenate([rhs, [0.0]])
+    coef, *_ = np.linalg.lstsq(M, rhs, rcond=None)
+    res = A @ coef - y                      # log s - log(light of the ruler setting)
+    dof = max(len(idx) - A.shape[1], 1)
+    chi2 = float(np.sum((res / sig) ** 2) / dof)
+    cov = np.linalg.pinv(M.T @ M) * max(chi2, 1.0)
+    c, c_sig = float(coef[0]), float(np.sqrt(cov[0, 0]))
+    scales = np.concatenate([[0.0], coef[1:G]])
+    scale_sig = np.concatenate([[0.0], np.sqrt(np.diag(cov)[1:G])])
+    drift = (float(coef[-1]), float(np.sqrt(cov[-1, -1]))) if fit_drift else None
+    lin_rows = []
+    for g, key in enumerate(order):
+        sel = gid == g
+        lx, ly, ls = np.log(x[sel]), np.log(dy[sel]), sig[sel]
+        row = dict(key=list(key), n=int(sel.sum()), x_range=[float(x[sel].min()), float(x[sel].max())],
+                   max_residual=float(np.max(np.abs(res[sel]))), rms_residual=float(np.sqrt(np.mean(res[sel] ** 2))))
+        if sel.sum() >= 3 and np.ptp(lx) > np.log(2):
+            W = 1 / ls ** 2
+            Ad = np.vstack([np.ones_like(lx), lx]).T
+            cv = np.linalg.inv(Ad.T @ (Ad * W[:, None]))
+            cf = cv @ Ad.T @ (W * ly)
+            rr = ly - Ad @ cf
+            ch = float(np.sum(W * rr ** 2) / max(len(lx) - 2, 1))
+            row.update(slope=float(cf[1]), slope_sigma=float(np.sqrt(cv[1, 1] * max(ch, 1.0))))
+        lin_rows.append(row)
+    info = dict(
+        base, primary=list(primary) if primary else None, primary_used=list(primary_used),
+        units_absolute=primary_used == primary,
+        groups=[dict(key=list(k), scale=float(np.exp(scales[g])),
+                     scale_rel_sigma=float(scale_sig[g]),
+                     steps=[int(i) for i, _ in pts[k]], x=[float(v) for _, v in pts[k]],
+                     dy=[float(stats["signal"][i]) for i, _ in pts[k]],
+                     residual=[float(r) for r, gg in zip(res, gid) if gg == g])
+                for g, k in enumerate(order)],
+        dy_range=[float(dy.min()), float(dy.max())], chi2_reduced=chi2,
+        led_drift=dict(value=drift[0], sigma=drift[1]) if drift else None,
+        ruler_rms_rel=float(np.sqrt(np.mean(res ** 2))), linearity=lin_rows,
+        scale=float(np.exp(c)), scale_rel_sigma=c_sig)
+    return LinearCurve(c, c_sig), info

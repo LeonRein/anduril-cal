@@ -86,9 +86,10 @@ def noise_floor(stats):
     return float(np.median(sd)) if len(sd) else 0.1
 
 
-def pooled_noise(stats, floor, window=31):
+def pooled_noise(stats, floor, window=31, rms=False):
     """frame noise as a function of the level: rolling median of the per-step standard deviations
-    of steps with similar mean"""
+    of steps with similar mean (rms: the rolling rms instead, unbiased for few-frame steps; used for
+    linear recordings)"""
     m, sd = stats["mean"], stats["std"]
     ok = np.isfinite(m) & np.isfinite(sd)
     out = np.full(len(m), floor)
@@ -97,23 +98,29 @@ def pooled_noise(stats, floor, window=31):
     order = np.argsort(m[ok])
     ms, sds = m[ok][order], sd[ok][order]
     h = window // 2
-    roll = np.array([np.median(sds[max(0, j - h):j + h + 1]) for j in range(len(sds))])
+    if rms:
+        roll = np.array([np.sqrt(np.mean(sds[max(0, j - h):j + h + 1] ** 2)) for j in range(len(sds))])
+    else:
+        roll = np.array([np.median(sds[max(0, j - h):j + h + 1]) for j in range(len(sds))])
     fin = np.isfinite(m)
     out[fin] = np.interp(m[fin], ms, roll)
     return out
 
 
-def shrink_sem(stats, floor, prior_dof=4.0):
+def shrink_sem(stats, floor, prior_dof=4.0, min_sem=0.005):
     """standard error of the step mean: the step's own spread, shrunk towards the pooled noise at the
-    same level (a handful of frames alone can give a far too small spread)"""
+    same level (a handful of frames alone can give a far too small spread); at least min_sem (camera
+    counts; linear recordings: a tiny fraction of the step's level instead)"""
     n = stats["n"].astype(float)
-    pool = pooled_noise(stats, floor)
+    pool = pooled_noise(stats, floor, rms=min_sem is None)
     sd = np.where(np.isfinite(stats["std"]), stats["std"], pool)
     dof = np.maximum(n - 1, 0)
     sd_eff = np.sqrt((sd ** 2 * dof + pool ** 2 * prior_dof) / (dof + prior_dof))
     # the robust (trimmed) mean is a little less efficient than the plain mean
     sem = 1.1 * sd_eff / np.sqrt(np.maximum(n, 1))
-    return np.where(n >= 1, np.maximum(sem, 0.005), np.nan)
+    if min_sem is None:          # linear light (arbitrary units)
+        min_sem = 1e-5 * np.abs(np.nan_to_num(stats["mean"])) + 1e-30
+    return np.where(n >= 1, np.maximum(sem, min_sem), np.nan)
 
 
 def dark_level(seq, stats, t_mid):
@@ -162,21 +169,85 @@ def dark_level(seq, stats, t_mid):
     return dark, sigma, idx
 
 
+def dark_level_linear(seq, t, v, g, lo, hi):
+    """dark level of a raw (linear) recording per frame: d = a + b g, g = 1 / (exposure x ISO / 100).
+    The app divides black-level corrected sensor values by exposure x ISO / 100: stray light gives a
+    constant a, an error of the black level (DN) a term b / (exposure x ISO / 100) that differs between
+    exposure groups. Fitted to the frames of all DARK steps (not the probe's), weighted with
+    sigma ~ g (dark noise in DN), robust. g = 1 / (exposure x ISO / 100).
+    Returns (a, b (DN), cov, dark step indices, rms of the fit in DN)."""
+    idx = [i for i, s in enumerate(seq["steps"]) if s["kind"] == DARK and not is_probe(s)]
+    sel = np.zeros(len(t), bool)
+    used = []
+    for i in idx:
+        j0, j1 = np.searchsorted(t, lo[i], side="left"), np.searchsorted(t, hi[i], side="right")
+        if j1 - j0 >= 1:
+            sel[j0:j1] = True
+            used.append(i)
+    sel &= np.isfinite(v) & np.isfinite(g)
+    if sel.sum() < 3:
+        raise ValueError("no usable DARK frames")
+    gg, vv = g[sel], v[sel]
+    two = np.ptp(np.log(gg)) > 0.05
+    A = np.vstack([np.ones_like(gg), gg]).T if two else np.ones((len(gg), 1))
+    w = 1.0 / gg
+    keep = np.ones(len(gg), bool)
+    for _ in range(5):
+        coef, *_ = np.linalg.lstsq(A[keep] * w[keep, None], vv[keep] * w[keep], rcond=None)
+        r = (vv - A @ coef) * w                     # residuals in DN
+        s = 1.4826 * np.median(np.abs(r[keep])) + 1e-30
+        new = np.abs(r) < 5 * s
+        if (new == keep).all():
+            break
+        keep = new
+    Aw = A[keep] * w[keep, None]
+    dof = max(int(keep.sum()) - A.shape[1], 1)
+    s2 = float(np.sum(((vv[keep] - A[keep] @ coef) * w[keep]) ** 2) / dof)
+    cov = np.linalg.pinv(Aw.T @ Aw) * s2
+    if not two:
+        coef = np.array([coef[0], 0.0])
+        cov = np.array([[cov[0, 0], 0.0], [0.0, 0.0]])
+    return coef[0], coef[1], cov, np.array(used), float(np.sqrt(s2))
+
+
 def segment(rec, seq, model, channel):
     """per-step table: frame statistics for one camera channel and its dark level.
-    Frames before the app's exposure lock are not used."""
+    Frames before the app's exposure lock are not used (native recordings: rec.measure_frames, i.e.
+    raw without exposure switch and clipped frames)."""
     lo, hi, mid = step_windows(seq, model)
-    m = rec.locked
+    m = getattr(rec, "measure_frames", rec.locked)
     v = rec.channel(channel)[m]
     st = window_stats(rec.t[m], v, lo, hi, rec.sat[m])
     floor = noise_floor(st)
-    st["sem"] = shrink_sem(st, floor)
-    dark, dark_sigma, dark_idx = dark_level(seq, st, mid)
-    st["dark"] = dark(mid)
-    st["dark_sem"] = dark_sigma(mid)          # per step
+    linear = getattr(rec, "linear", False)
+    st["sem"] = shrink_sem(st, floor, min_sem=None if linear else 0.005)
+    p = rec.exposure_iso[m] if linear and hasattr(rec, "exposure_iso") else None
+    if p is not None and np.isfinite(p).any():
+        # per-exposure dark level (see dark_level_linear); clipped frames are counted per step
+        g = 1.0 / p
+        a, b, cov, dark_idx, rms_dn = dark_level_linear(seq, rec.t[m], v, g, lo, hi)
+        tm = rec.t[m]
+        i0, i1 = np.searchsorted(tm, lo, side="left"), np.searchsorted(tm, hi, side="right")
+        gstep = np.array([np.nanmedian(g[a_:b_]) if b_ > a_ else np.nanmedian(g) for a_, b_ in zip(i0, i1)])
+        st["dark"] = a + b * gstep
+        st["exposure_iso"] = 1.0 / gstep          # median exposure (ms) x ISO / 100 of the step's frames
+        rows = np.vstack([np.ones_like(gstep), gstep]).T
+        st["dark_sem"] = np.sqrt(np.einsum("ij,jk,ik->i", rows, cov, rows))
+        st["dark_model"] = dict(a=float(a), b_dn=float(b), rms_dn=float(rms_dn))
+        tall = rec.t[rec.locked]
+        c0, c1 = np.searchsorted(tall, lo, side="left"), np.searchsorted(tall, hi, side="right")
+        clip = rec.clipped[rec.locked]
+        sat_all = rec.sat[rec.locked]
+        st["n_clipped"] = np.array([int(clip[a_:b_].sum()) for a_, b_ in zip(c0, c1)])
+        st["sat"] = np.array([float(sat_all[a_:b_].max()) if b_ > a_ else np.nan for a_, b_ in zip(c0, c1)])
+        st["saturated"] = st["n_clipped"] > np.maximum(st["n"], 0)
+    else:
+        dark, dark_sigma, dark_idx = dark_level(seq, st, mid)
+        st["dark"] = dark(mid)
+        st["dark_sem"] = dark_sigma(mid)          # per step
+        st["saturated"] = st["sat"] > SAT_MAX
     st["signal"] = st["mean"] - st["dark"]
     st["t_lo"], st["t_hi"], st["t_mid"] = lo, hi, mid
-    st["saturated"] = st["sat"] > SAT_MAX
     st["dark_steps"] = dark_idx
     st["noise"] = floor
     return st

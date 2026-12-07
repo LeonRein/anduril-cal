@@ -104,8 +104,12 @@ def binarize(v):
     return np.where(v > thr, 1.0, -1.0), thr
 
 
-def coarse_sync(t, v, seq, rate_tolerance=0.06, hint_t0=None, hint_window_ms=2500.0):
-    """hint_t0: approximate time of step 0 (the app's previewStartT); limits the start search"""
+def coarse_sync(t, v, seq, rate_tolerance=0.06, hint_t0=None, hint_window_ms=2500.0, end_rate_tol=0.01,
+                full_end_template=False):
+    """hint_t0: approximate time of step 0 (the app's previewStartT); limits the start search.
+    end_rate_tol: the end sync is searched at the start sync's rate +- this; full_end_template: the
+    end template is scored over its whole length also at positions near the end of the search window
+    (short sections, where the window is shorter than the template)"""
     b, thr = binarize(v)
     nominal = float(seq.get("tick_hz_nominal", 64))
     # the grid starts well before the first frame (no information there: 0), so that a template
@@ -141,9 +145,12 @@ def coarse_sync(t, v, seq, rate_tolerance=0.06, hint_t0=None, hint_window_ms=250
         raise ValueError("the recording ends before the end sync")
     j0 = int(np.argmax(sel))
     best = (-np.inf, None, None)
-    for f in np.arange(0.99, 1.01 + 1e-9, 0.0005):
+    n_sel = int(sel.sum())
+    for f in np.arange(1 - end_rate_tol, 1 + end_rate_tol + 1e-9, 0.0005):
         r = r_s * f
-        sc = _xcorr(bg[sel], _template(seq, ke0, ke1, r))
+        tmpl = _template(seq, ke0, ke1, r)
+        sig = bg[j0:j0 + n_sel + len(tmpl)] if full_end_template else bg[sel]
+        sc = _xcorr(sig, tmpl)[:n_sel]
         j = int(np.argmax(sc))
         if sc[j] > best[0]:
             best = (sc[j], r, tg[j0 + j])
@@ -159,13 +166,17 @@ def coarse_sync(t, v, seq, rate_tolerance=0.06, hint_t0=None, hint_window_ms=250
     return model, info
 
 
-def boundary_observations(t, v, seq, model, stats, noise, with_sat=False):
+def boundary_observations(t, v, seq, model, stats, noise, with_sat=False, rel_contrast=None, min_ticks=0):
     """(tick, time) pairs where the signal crosses half way between two step levels.
     with_sat: also the saturation regressor per boundary: a frame integrates over its exposure, and
     half way in camera counts is half way in light only without clipping; next to a saturated step
     the crossing comes early when rising to it and late when falling from it (up to half an
-    exposure). Regressor: -sat(brighter step) when rising, +sat(brighter step) when falling."""
+    exposure). Regressor: -sat(brighter step) when rising, +sat(brighter step) when falling.
+    rel_contrast (native, linear light): a boundary is used if the step changes by more than this
+    fraction of the brighter step and by > 6x the frame noise of the two steps (instead of a
+    fraction of the whole recording's range); min_ticks: only steps at least this long."""
     steps = seq["steps"]
+    sd = stats.get("std")
     m = stats["mean"]
     sat = stats.get("sat")
     if sat is None:
@@ -180,8 +191,15 @@ def boundary_observations(t, v, seq, model, stats, noise, with_sat=False):
         a, b = m[i], m[i + 1]
         if not (np.isfinite(a) and np.isfinite(b)):
             continue
-        if abs(b - a) < max(12 * noise, CONTRAST_MIN * contrast):
-            continue
+        if rel_contrast is None:
+            if abs(b - a) < max(12 * noise, CONTRAST_MIN * contrast):
+                continue
+        else:
+            if min(steps[i]["ticks"], steps[i + 1]["ticks"]) < min_ticks:
+                continue
+            nab = np.hypot(*[sd[j] if sd is not None and np.isfinite(sd[j]) else noise for j in (i, i + 1)])
+            if abs(b - a) < max(6 * nab, rel_contrast * max(abs(a), abs(b))):
+                continue
         kb = steps[i + 1]["start_tick"]
         tb = float(model.t(kb))
         w = 0.4 * min(steps[i]["ticks"], steps[i + 1]["ticks"]) * 1000.0 / model.rate_hz(kb)
@@ -235,16 +253,19 @@ def fit_quadratic(k, tt, total, quadratic=True, sat=None):
 def find_timing(rec, seq, channel="sum", iterations=2, quadratic=True):
     """time model of the sequence in the recording, plus diagnostics. The default signal is
     R + G + B, which shows the steps of every LED."""
-    t, v = rec.t, rec.channel(channel)
+    t = rec.t
+    v_coarse, v = rec.timing_signals(channel) if hasattr(rec, "timing_signals") else (rec.channel(channel),) * 2
+    bopt = rec.boundary_options() if hasattr(rec, "boundary_options") else {}
+    copt = dict(end_rate_tol=0.03, full_end_template=True) if getattr(rec, "native", False) else {}
     hint = rec.preview_start_t
     if hint is not None and not (t[0] - 5000 <= hint <= t[-1]):
         hint = None
     try:
-        model, info = coarse_sync(t, v, seq, hint_t0=hint)
+        model, info = coarse_sync(t, v_coarse, seq, hint_t0=hint, **copt)
     except ValueError:
         if hint is None:
             raise
-        model, info = coarse_sync(t, v, seq)
+        model, info = coarse_sync(t, v_coarse, seq, **copt)
         info["warning"] = "sync not found near the app's previewStartT; searched the whole recording"
     if hint is not None:
         info["preview_start_hint_ms"] = float(hint)
@@ -268,7 +289,7 @@ def find_timing(rec, seq, channel="sum", iterations=2, quadratic=True):
         stats = window_stats(tl, vl, lo, hi, sl)
         sd = stats["std"][np.isfinite(stats["std"])]
         noise = float(np.median(sd)) if len(sd) else 0.1
-        return boundary_observations(tl, vl, seq, m, stats, noise, with_sat=True)
+        return boundary_observations(tl, vl, seq, m, stats, noise, with_sat=True, **bopt)
 
     def score(m):
         """boundaries over the whole sequence that this model predicts within 20 ms (without the

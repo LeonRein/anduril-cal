@@ -8,6 +8,19 @@ from anducal.measure import analyze_recording
 from anducal.merge import merge
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+LEGACY_RUNS = ROOT / "analysis/legacy_runs"
+
+
+def run_file(name):
+    """runs/<name>.json, or the archived run file of that name in analysis/legacy_runs/ (switch, high,
+    kick: the run files of the 2026-12-03 recordings, no longer in runs/)"""
+    p = ROOT / f"runs/{name}.json"
+    if p.is_file():
+        return p
+    found = sorted(LEGACY_RUNS.glob(f"{name}_*.json"))
+    if not found:
+        raise FileNotFoundError(f"no run file {name!r} in runs/ or analysis/legacy_runs/")
+    return found[-1]
 
 # the aux method tests use the steep datasheet-like exp curve (2^(12 (p/255 - 1)), 12-bit floor) and
 # the earlier sRGB camera model, under which that curve is measurable down to the floor: they test the

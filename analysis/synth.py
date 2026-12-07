@@ -25,8 +25,13 @@ Model:
            section, 8x exposure for the probe-dim steps and back (aeLog phase "probe"), then
            exposureLockedT; pass metadata and sequenceInfo
 
+Native app (docs/RUNS.md): make_section_recording / make_run_folder play a run file's sections
+(raw: linear 12-bit sensor, exposure plan per exposure group; hs: 240 fps sRGB video) with the
+regulator dips of DIP_TRUTH.
+
 Usage:
   synth.py SEQUENCE.json OUT.json [--exposure 1x|8x] [--scenario card|diffuser|wall|diffuser-main] [--seed N]
+  synth.py RUN.json OUT_FOLDER [--seed N]        (runs/*.json: a run result folder)
 """
 
 import argparse
@@ -35,7 +40,7 @@ import pathlib
 
 import numpy as np
 
-DARK, MAIN, AUX = 1, 2, 3
+DARK, MAIN, AUX, LEVEL = 1, 2, 3, 4
 
 
 # ---------------- true parameters ----------------
@@ -102,7 +107,7 @@ def step_light(st, t=TRUTH):
             duty = p / 255 if st["linear"] else float(exp_curve_true(p, t))
             return scale * c / 15 * duty
         return np.array([ch(c, p) for c, p in zip(st["cur"], st["pwm"])])
-    if st["kind"] == MAIN:
+    if st["kind"] in (MAIN, LEVEL):
         vr = t["vref_ratio"] if st["vref"] == 1 else 1.0
         d = st["dac"]
         if st["path"] == 1:
@@ -201,7 +206,7 @@ PASS_NAMES = {"short": "1x", "long": "8x", "1x": "1x", "8x": "8x"}
 def camera_light(seq, truth, cam):
     """per step: light seen by the camera channels R, G, B (before exposure)"""
     L = np.array([step_light(s, truth) for s in seq["steps"]])
-    if seq["name"] == "aux":
+    if seq["name"] == "aux" or str(seq["name"]).startswith("aux-"):
         L = L * np.array(cam["led_vs_green"])[None, :]
         L = L @ np.array(cam["aux_mix"]).T
     return L * np.array(cam["channel_gain"])[None, :]
@@ -378,9 +383,426 @@ def make_recording(seq, exposure="1x", scenario=None, tick_hz=62.8, rate_drift=0
     }
 
 
+# ---------------- native app: run files, one recording per section (docs/RUNS.md) ----------------
+
+# The regulator dip of the main LED (switch run): when a ramp level change goes up to a higher power
+# path, the output drops to `remaining` x the new level and recovers exponentially (tau_ms); never
+# when going down or within a path / at a Vref switch. Per switching method (the method of the step
+# being entered; LEVEL steps only); None: no dip. "kick" (DAC x 2 for 8 ms when the path goes up)
+# avoids the dip and overshoots instead.
+DIP_TRUTH = dict(remaining={"anduril": 0.3, "dac0": 0.3, "safe": 0.6, "kick": None}, tau_ms=40.0,
+                 kick_overshoot=0.3, kick_ms=8.0)
+
+NATIVE_CAMERA = dict(
+    # raw: 12-bit sensor, the app averages the ROI, subtracts its black level estimate and divides by
+    # exposure (ms) x ISO / 100
+    white=4095.0, black=64.0,
+    black_error_dn=0.5,          # (c) the app's black level estimate is off by this (DN)
+    black_jitter_dn=0.2,         # (c) per-frame black level noise of the ROI mean (DN)
+    frame_noise_rel=0.002,       # (c) light / readout fluctuation common to the frame, 0.2 % rms
+    e_per_dn=1.5,                # electrons per DN at ISO 100
+    roi_pixels=300_000,          # sensor pixels in the ROI (shot noise of the mean)
+    pix_gain_spread=0.2,         # uneven spot: +-20 % over the ROI
+    n_pix=128,                   # pixel gain quantiles simulated (clipping, saturated fraction)
+    sat_level=0.98,              # a pixel counts as saturated above this fraction of white
+    ae_target=0.4,               # raw AE: the setup window's brightest channel at 40 % of white
+    headroom=0.5,                # exposure plan: a group's brightest expected step at 0.5 x the setup window
+    iso_range=(100.0, 3200.0), min_exposure_ms=0.2,
+    iso_gain_error=0.004,        # (c) the real sensor gain at each ISO differs from ISO / 100 by this (rms,
+                                 #     one random value per ISO setting): gain steps are not exactly linear
+    drop_prob=0.01, jitter_ms=0.02,
+    # hs: 240 fps video, AE locked during the setup window, sRGB-like tone curve, 8-bit
+    hs_ae_target=200.0, hs_noise=0.4, hs_exposure_ms=4.0, hs_lock_s=3.0, hs_drop_prob=0.002,
+    sub_samples=8,               # light integration points per exposure
+)
+NATIVE_SCENARIO = {"aux": "card", "aux-r": "card", "aux-g": "card", "aux-b": "card", "main": "wall", "mainlow": "diffuser-main", "switch-bright": "wall",
+                   "switch-dim": "diffuser-main", "selftest-raw": "wall", "selftest-hs": "wall"}
+
+
+# Colour balance (section aux-balance): the aux LEDs as CIE XYZ (chromaticity x, y and luminance per mA,
+# relative), seen by a camera with XYZ -> camera RGB = BALANCE_TRUTH["camera_from_xyz"] (a positive
+# matrix: every light gives positive camera values). The camera's cameraFacts (DNG-style forward /
+# colour matrices for standard A and D65) are derived from that matrix, so a colorimetric camera:
+# the analysis must recover x, y and Y. white_droop: the white step gives (1 - droop) x the sum of the
+# three LEDs (additivity check).
+BALANCE_TRUTH = dict(
+    xy={"r": (0.690, 0.305), "g": (0.170, 0.720), "b": (0.135, 0.065)},
+    Y_per_mA={"r": 0.22, "g": 1.0, "b": 0.10},
+    camera_from_xyz=((0.55, 0.30, 0.00), (0.05, 0.85, 0.05), (0.00, 0.05, 0.90)),
+    white_droop=0.0,
+)
+_BRADFORD = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]])
+_WHITES = {17: (0.44757, 0.40745), 21: (0.31271, 0.32902)}
+_D50 = (0.34567, 0.35850)
+
+
+def _xyz(x, y, Y=1.0):
+    return np.array([x * Y / y, Y, (1 - x - y) * Y / y])
+
+
+def balance_camera_facts(bt=BALANCE_TRUTH):
+    """cameraFacts like the app writes them (Camera2 / DNG): colour matrix XYZ -> camera normalized to a
+    maximum of 1 for the illuminant's white, forward matrix white-balanced camera -> XYZ(D50)"""
+    A = np.array(bt["camera_from_xyz"], dtype=float)
+    facts = {}
+    for i, code in ((1, 17), (2, 21)):
+        w = _xyz(*_WHITES[code])
+        n = A @ w
+        cm = A / n.max()
+        ws, wd = _BRADFORD @ w, _BRADFORD @ _xyz(*_D50)
+        brad = np.linalg.inv(_BRADFORD) @ np.diag(wd / ws) @ _BRADFORD
+        fm = brad @ np.linalg.inv(A) @ np.diag(n)
+        facts[f"SENSOR_COLOR_TRANSFORM{i}"] = np.round(cm, 6).ravel().tolist()
+        facts[f"SENSOR_FORWARD_MATRIX{i}"] = np.round(fm, 6).ravel().tolist()
+        facts[f"SENSOR_CALIBRATION_TRANSFORM{i}"] = np.eye(3).ravel().tolist()
+        facts[f"SENSOR_REFERENCE_ILLUMINANT{i}"] = code
+    return facts
+
+
+def balance_light(st, truth=TRUTH, bt=BALANCE_TRUTH):
+    """camera RGB of an aux step in the balance model (units: green 1 mA -> Y 1)"""
+    if st["kind"] != AUX:
+        return np.zeros(3)
+    A = np.array(bt["camera_from_xyz"], dtype=float)
+    X = np.zeros(3)
+    on = 0
+    for k, led in enumerate("rgb"):
+        ma = truth["imax_ma"][st["imax"]] * st["cur"][k] / 15 * st["pwm"][k] / 255
+        if ma > 0:
+            on += 1
+            X += _xyz(*bt["xy"][led], bt["Y_per_mA"][led] * ma)
+    return A @ X * (1 - bt["white_droop"] if on == 3 else 1.0)
+
+
+def header_segments(section, protocol):
+    """(tick offset from the section's tick 0, ticks, on) of the header code before the setup window"""
+    pr = protocol
+    seg = [(pr["lead_dark"], False), (pr["start_on"], True), (pr["start_dark"], False)]
+    for b in section["header"]["bits"]:
+        seg += [(pr["bit1_on"] if b else pr["bit0_on"], True), (pr["bit_dark"], False)]
+    seg.append((pr["tail_dark"], False))
+    total = sum(n for n, _ in seg)
+    if total != section["header"]["ticks"]:
+        raise ValueError(f"header of {section['name']}: {total} ticks, run file says {section['header']['ticks']}")
+    out, k = [], -total
+    for n, on in seg:
+        out.append((k, n, on))
+        k += n
+    return out
+
+
+def dip_events(steps, t_start, dip):
+    """(time s, depth, kick) of every regulator dip (see DIP_TRUTH)"""
+    ev = []
+    for i in range(1, len(steps)):
+        a, b = steps[i - 1], steps[i]
+        if b["kind"] != LEVEL or a["kind"] not in (MAIN, LEVEL):
+            continue
+        if b["path"] <= a["path"]:
+            continue
+        rem = dip["remaining"].get(b.get("method", "anduril"))
+        ev.append((t_start[i], None if rem is None else 1.0 - rem, rem is None))
+    return ev
+
+
+def dip_factor(t, events, dip):
+    f = np.ones_like(t)
+    tau = dip["tau_ms"] / 1000.0
+    for tk, depth, kick in events:
+        m = (t >= tk) & (t < tk + 12 * tau)
+        if kick:
+            f[(t >= tk) & (t < tk + dip["kick_ms"] / 1000)] *= 1 + dip["kick_overshoot"]
+        elif depth:
+            f[m] *= 1 - depth * np.exp(-(t[m] - tk) / tau)
+    return f
+
+
+def _plan_exposure(P, cam, fps, pwm_ms=None):
+    """exposure (ms) and ISO for an exposure x ISO / 100 product P"""
+    emax = 0.95 * 1000.0 / fps
+    if pwm_ms:
+        e = max(pwm_ms, np.floor(min(P, emax) / pwm_ms) * pwm_ms)
+    else:
+        e = float(np.clip(P, cam["min_exposure_ms"], emax))
+    iso = float(np.clip(100.0 * P / e, *cam["iso_range"]))
+    return float(e), round(iso)
+
+
+def make_section_recording(run, index, scenario=None, tick_hz=62.8, rate_drift=0.003, lead_s=0.1,
+                           tail_s=1.5, t_origin_ms=0.0, truth=TRUTH, dip=DIP_TRUTH, camera=None,
+                           native=None, seed=0, fps=None, plan_from="measured", balance_truth=None):
+    """one section recording of the native app (docs/RUNS.md, "Section recording") for run file
+    `run`, section `index`: raw (linear: 12-bit sensor values with clipping and black level errors,
+    divided by exposure x ISO / 100, exposure planned per exposure group and switched in the gaps) or
+    hs (240 fps, sRGB-encoded 8-bit video, AE locked in the setup window). The light: synth.TRUTH
+    plus the regulator dips of DIP_TRUTH; the clock as in make_recording; the recording starts
+    lead_s after the end of the header (like the app, which starts the section's recording when it has
+    decoded the header; times are ms from the first frame, so headerEndT is negative). ISO per exposure
+    group (exposurePlan.isoPerGroup), body exposure changes in exposureChanges, the setup window's
+    auto exposure in aeLog; the sensor gain deviates from ISO / 100 by iso_gain_error. plan_from: "measured" (the app's exposure plan puts every group's
+    brightest step at `headroom` x the setup window: it corrects the run file's nominal `expect` with
+    what it measures) or "expect" (the plan from the run file's groups[].max_expect alone; the aux
+    exp-curve groups are then up to 14x brighter than planned and clip)."""
+    rng = np.random.default_rng(seed)
+    sec = run["sections"][index]
+    seq = sec["timeline"]
+    steps = seq["steps"]
+    mode = sec["camera"]["mode"]
+    fps = float(fps or sec["camera"]["fps"])
+    pwm_ms = sec["camera"].get("pwm_ms")
+    cam = dict(CAMERA, **(camera or {}))
+    nc = dict(NATIVE_CAMERA, **(native or {}))
+    scenario = scenario or NATIVE_SCENARIO.get(sec["name"], "wall")
+    sc = SCENARIOS[scenario]
+
+    # clock (ticks relative to the setup window; the header before it)
+    hdr = header_segments(sec, run["protocol"])
+    k0 = hdr[0][0]
+    total = seq["total_ticks"]
+    k = np.arange(k0, total + sec.get("trailer_ticks", 128) + 1)
+    span = k[-1] - k0
+    rate = tick_hz * (1 + rate_drift * (k - k0) / span)
+    T = np.concatenate([[0.0], np.cumsum(1.0 / rate[:-1])])
+    T = T - T[-k0]                          # T(tick 0) = 0
+
+    def Tk(tick):
+        return np.interp(tick, k, T)
+
+    # light segments: header (reference light on / off), the timeline, dark after it
+    aux = sec["name"] == "aux" or sec["name"].startswith("aux-")
+    balance = any(s_["block"].startswith("balance-") for s_ in steps)
+    if balance:
+        bt = balance_truth or BALANCE_TRUTH
+        Lsteps = np.array([balance_light(s_, truth, bt) for s_ in steps])
+        Lref = balance_light(sec["ref"], truth, bt)
+    else:
+        Lsteps = camera_light(dict(seq, name="aux" if aux else "main"), truth, cam)
+        Lref = camera_light(dict(name="aux" if aux else "main", steps=[sec["ref"]]), truth, cam)[0]
+    seg_t, seg_L = [], []
+    for kk, n, on in hdr:
+        seg_t.append(Tk(kk)); seg_L.append(Lref if on else np.zeros(3))
+    t_start = np.array([Tk(s["start_tick"]) for s in steps])
+    drift = 1 + truth["led_drift"] * t_start / max(t_start[-1], 1e-9)
+    for i in range(len(steps)):
+        seg_t.append(t_start[i]); seg_L.append(Lsteps[i] * drift[i])
+    seg_t.append(Tk(total)); seg_L.append(np.zeros(3))
+    seg_t, seg_L = np.array(seg_t), np.array(seg_L)
+    events = dip_events(steps, t_start, dip)
+
+    def light_at(ts):
+        j = np.searchsorted(seg_t, ts, side="right") - 1
+        L = np.where((j >= 0)[:, None], seg_L[np.clip(j, 0, len(seg_L) - 1)], 0.0)
+        return L * dip_factor(ts, events, dip)[:, None]
+
+    # frames (sensor time stamps = start of exposure)
+    t_first = Tk(-run["protocol"]["tail_dark"]) + lead_s
+    t_last = Tk(total) + tail_s
+    n = int((t_last - t_first) * fps)
+    ts = t_first + np.arange(n) / fps + rng.normal(0, nc["jitter_ms"] / 1000, n)
+    keep = rng.random(n) > (nc["hs_drop_prob"] if mode == "hs" else nc["drop_prob"])
+    keep[n // 2:n // 2 + 3] = False
+    ts = np.sort(ts[keep])
+
+    ae_ch = 1 if sec["name"] == "aux" else int(np.argmax(Lref))     # (aux-r/g/b: that LED's channel)
+    P_scn = sc["exposure_ms"] * sc["iso_gain"]           # exposure x ISO / 100 that puts the preview at the AE target
+    events_t = []
+    if mode == "hs":
+        E = np.full(len(ts), nc["hs_exposure_ms"])
+        gain_lock = srgb_inv(nc["hs_ae_target"] / 255) / Lref[ae_ch]
+        t_lock = nc["hs_lock_s"] + rng.uniform(-0.3, 0.3)
+        mult = np.where(ts < t_lock, np.where(ts < 0.5 * t_lock, 1.6, 1.15), 1.0)
+        gain = gain_lock * mult
+        iso_f = np.round(100 * mult * 2).astype(float)
+    else:
+        white_dn = nc["white"] - nc["black"]
+        sens = nc["ae_target"] * white_dn / (Lref[ae_ch] * P_scn)     # DN per light unit per (ms x ISO/100)
+        ref_e = sec["ref"].get("expect") or 1.0
+        plan = [(-np.inf, 1.6 * P_scn), (0.5, 1.2 * P_scn), (1.2, P_scn)]   # AE in the setup window
+        nxt = {}
+        for i, s_ in enumerate(steps):
+            if s_.get("group", -1) >= 0 and s_["tag"] != "gap":
+                g = s_["group"]
+                nxt.setdefault(g, i)
+        gmax = {g["group"]: g["max_expect"] for g in sec["groups"]}
+        # switch points: the last dark step of the start sync (to group 0), every gap (to the next group
+        # or back to the setup exposure for the end sync)
+        sw = []
+        sync_dark = [i for i, s_ in enumerate(steps) if s_["block"] == "sync-start" and s_["tag"] == "sync-dark"]
+        first_body = min(nxt.values()) if nxt else None
+        if sync_dark and first_body is not None:
+            sw.append((sync_dark[-1], steps[first_body]["group"]))
+        for i, s_ in enumerate(steps):
+            if s_["tag"] == "gap":
+                later = [j for j in range(i + 1, len(steps)) if steps[j]["tag"] != "gap"]
+                g = steps[later[0]].get("group", -1) if later else -1
+                sw.append((i, g))
+        if plan_from == "expect":
+            rel = {g: gmax[g] / ref_e for g in gmax if gmax[g]}
+        else:
+            # the app corrects its plan with what it measures: the group's real brightest step
+            Lmax = Lsteps.max(axis=1)
+            rel = {}
+            for g in gmax:
+                idx = [i for i, s_ in enumerate(steps) if s_.get("group") == g]
+                if idx and Lmax[idx].max() > 0:
+                    rel[g] = Lmax[idx].max() / Lref[ae_ch]
+        for i, g in sw:
+            P = P_scn / rel[g] * nc["headroom"] if g >= 0 and rel.get(g) else P_scn
+            tsw = t_start[i] + rng.uniform(0.15, 0.45) * min(1.0, steps[i]["ticks"] / 64)
+            plan.append((tsw, P))
+        plan.sort(key=lambda x: x[0])
+        pt = np.array([x[0] for x in plan])
+        jp = np.searchsorted(pt, ts, side="right") - 1
+        EI = [_plan_exposure(P, nc, fps, pwm_ms) for _, P in plan]
+        E = np.array([EI[j][0] for j in jp])
+        iso_f = np.array([EI[j][1] for j in jp], dtype=float)
+        t_lock = None
+        plan_groups = {}
+        sw_sorted = sorted(((t_start[i] , g) for i, g in sw))
+        changes = []
+        for (tsw, P), (e_, i_) in zip(plan, EI):
+            if not np.isfinite(tsw) or tsw <= 1.2:
+                continue
+            g = next((gg for ti, gg in reversed(sw_sorted) if ti <= tsw), -1)
+            changes.append(dict(t=tsw, exposureMs=e_, iso=i_, reason="plan" if g == steps[first_body]["group"]
+                                and not changes else "gap", group=int(g)))
+            if g >= 0:
+                plan_groups[g] = dict(group=int(g), maxExpect=gmax.get(g), exposureMs=e_, iso=i_,
+                                      headroom=nc["headroom"], limited=bool(i_ >= nc["iso_range"][1]))
+
+    # light integral over each exposure
+    m = nc["sub_samples"]
+    frac = (np.arange(m) + 0.5) / m
+    tt = ts[:, None] + (E / 1000)[:, None] * frac[None, :]
+    light = light_at(tt.ravel()).reshape(len(ts), m, 3).mean(axis=1)
+    light = light * (1 + rng.normal(0, nc["frame_noise_rel"], (len(ts), 1)))
+    pg = 1 + nc["pix_gain_spread"] * ((np.arange(nc["n_pix"]) + 0.5) / nc["n_pix"] * 2 - 1)
+    amb = cam["ambient"] * Lref[ae_ch]
+    nf = len(ts)
+    sat = np.zeros(nf)
+    if mode == "hs":
+        out = np.zeros((nf, 3))
+        for j0 in range(0, nf, 2048):
+            sl = slice(j0, j0 + 2048)
+            x = (light[sl] + amb)[:, None, :] * pg[None, :, None] * gain[sl, None, None]
+            y = np.clip(255 * srgb(np.clip(x, 0, 1)), 0, 255)
+            sat[sl] = (y >= 250).any(axis=2).mean(axis=1)
+            out[sl] = y.mean(axis=1)
+        out = np.clip(out + rng.normal(0, nc["hs_noise"], (nf, 3)), 0, 255)
+        lin = False
+    else:
+        P = E * iso_f / 100
+        gerr = {v: rng.normal(0, nc["iso_gain_error"]) for v in np.unique(iso_f)}
+        P_true = P * np.array([1 + gerr[v] for v in iso_f])     # the sensor's real gain
+        S = (light + amb) * sens * P_true[:, None]               # DN above black (ROI mean)
+        mean_dn = np.zeros((nf, 3))
+        for j0 in range(0, nf, 2048):
+            sl = slice(j0, j0 + 2048)
+            px = nc["black"] + S[sl, None, :] * pg[None, :, None]
+            mean_dn[sl] = np.minimum(px, nc["white"]).mean(axis=1)
+            sat[sl] = (px >= nc["sat_level"] * nc["white"]).any(axis=2).mean(axis=1)
+        epd = nc["e_per_dn"] * 100 / iso_f[:, None]
+        shot = np.sqrt(np.maximum(S, 0) / (epd * nc["roi_pixels"]))
+        mean_dn = mean_dn + rng.normal(0, 1, S.shape) * shot
+        mean_dn = mean_dn + rng.normal(0, nc["black_jitter_dn"], (len(ts), 1))
+        out = (mean_dn - (nc["black"] + nc["black_error_dn"])) / P[:, None]
+        lin = True
+
+    base = ts[0]                                             # times: ms from the first frame
+
+    def ms(x):
+        return round(float(t_origin_ms + 1000 * (x - base)), 3)
+
+    t_ms = t_origin_ms + (ts - base) * 1000
+    header_end = Tk(-run["protocol"]["tail_dark"]) + rng.uniform(0.0, 0.02)
+    body = [i for i, s_ in enumerate(steps) if s_.get("group", -1) >= 0]
+    locked_t = ts[np.searchsorted(ts, t_lock)] if mode == "hs" else t_start[body[0]]
+    rate_app = (Tk(total) - Tk(0)) and total / (Tk(total) - Tk(0))
+    sync_end = [i for i, s_ in enumerate(steps) if s_["block"] == "sync-end"]
+    extra = dict(aeLog=[dict(t=ms(tt_), phase="setup", exposureMs=float(e_), iso=int(i_))
+                        for tt_, (e_, i_) in zip([0.0, 0.5, 1.2], [_plan_exposure(f * P_scn, nc, fps, pwm_ms)
+                                                                   for f in (1.6, 1.2, 1.0)])])
+    if mode == "hs":
+        extra.update(aeLog=[dict(t=ms(t_lock), phase="lock", exposureMs=float(E[0]), iso=int(iso_f[-1]))],
+                     video=f"{index}-{sec['name']}.mp4")
+    else:
+        extra.update(
+            exposurePlan=dict(target=nc["ae_target"], isoPerGroup=True, minIso=nc["iso_range"][0],
+                              maxIso=nc["iso_range"][1], pwmMs=pwm_ms, refExpect=sec["ref"].get("expect"),
+                              groups=[plan_groups[g] for g in sorted(plan_groups)]),
+            exposureChanges=[dict(c, t=ms(c["t"])) for c in changes],
+            gaps=[dict(group=s_.get("group"), t=ms(t_start[i]), tick=s_["start_tick"], how="timeline")
+                  for i, s_ in enumerate(steps) if s_["tag"] == "gap"])
+    nd = 6
+    return {
+        "format": "anduril-cal-recording", "version": 1, "source": "native", "appVersion": "synth",
+        "device": "synth.py", "label": f"{run['name']}-{index}-{sec['name']}", "sequence": sec["name"],
+        "run": {"name": run["name"], "run": run.get("run"), "hash": run["hash"], "hash8": run.get("hash8")},
+        "section": index, "startedAt": "2026-01-01T00:00:00.000Z", "timeUnit": "ms",
+        "channel": sec["camera"]["channel"], "linear": lin,
+        "camera": dict({"mode": mode, "fps": sec["camera"]["fps"], "pwmMs": pwm_ms, "samplesFrom":
+                        "video" if mode == "hs" else "live"}, **({"isoPerGroup": True} if lin else {})),
+        "sequenceInfo": {"name": sec["name"], "total_ticks": total,
+                         "tick_hz_nominal": seq.get("tick_hz_nominal", 64)},
+        "t0Ns": 123456789000 + int(1e9 * (base - t_first)),
+        "headerEndT": ms(header_end), "setupStartT": ms(Tk(0) + rng.normal(0, 0.005)),
+        "tickHz": float(rate_app * (1 + rng.normal(0, 0.002))), "headerTickHz": float(rate_app),
+        "exposureLockedT": ms(locked_t),
+        "endSyncT": ms(t_start[sync_end[0]]) if sync_end else None,
+        "anchors": {"used": 0, "rejected": 0}, "stopReason": "complete", "notes": [],
+        **({"cameraFacts": balance_camera_facts(bt)} if balance else {}),
+        **extra,
+        "samples": {"t": np.round(t_ms, 3).tolist(), "frame": list(range(len(ts))),
+                    "r": [float(f"{v:.{nd}g}") for v in out[:, 0]], "g": [float(f"{v:.{nd}g}") for v in out[:, 1]],
+                    "b": [float(f"{v:.{nd}g}") for v in out[:, 2]], "sat": np.round(sat, 5).tolist(),
+                    "exposureMs": np.round(E, 4).tolist(), "iso": iso_f.astype(int).tolist()},
+        "synth": {"tick_hz": tick_hz, "rate_drift": rate_drift, "t0_ms": float(t_origin_ms - 1000 * base),
+                  "scenario": scenario, "plan_from": plan_from, "lead_s": lead_s,
+                  "fps": fps, "seed": seed, "dip": dip, "n_dips": len(events),
+                  "iso_gain_error": ({str(int(k)): float(v) for k, v in gerr.items()} if lin else None),
+                  "exposures": sorted({float(e) for e in E})[:50]},
+    }
+
+
+def true_tick_times(run, index, rec, ticks):
+    """true times (ms, the recording's time base) of section ticks in a make_section_recording result"""
+    s = rec["synth"]
+    sec = run["sections"][index]
+    k0 = header_segments(sec, run["protocol"])[0][0]
+    total = sec["timeline"]["total_ticks"]
+    k = np.arange(k0, total + sec.get("trailer_ticks", 128) + 1)
+    rate = s["tick_hz"] * (1 + s["rate_drift"] * (k - k0) / (k[-1] - k0))
+    T = np.concatenate([[0.0], np.cumsum(1.0 / rate[:-1])])
+    T = T - T[-k0]
+    return s["t0_ms"] + 1000 * np.interp(ticks, k, T)
+
+
+def make_run_folder(run, out, sections=None, seed=0, rng_clock=True, **kw):
+    """a run result folder like the app's: run.json and <index>-<name>.json per section"""
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    tick_hz = 64 * (1 + rng.uniform(-0.05, 0.05)) if rng_clock else 62.8
+    drift = rng.uniform(-0.004, 0.004) if rng_clock else 0.003
+    entries = []
+    for i, sec in enumerate(run["sections"]):
+        if sections is not None and i not in sections and sec["name"] not in sections:
+            continue
+        rec = make_section_recording(run, i, tick_hz=tick_hz, rate_drift=drift, seed=seed * 100 + i,
+                                     lead_s=rng.uniform(0.02, 0.3), **kw)
+        f = f"{i}-{sec['name']}.json"
+        (out / f).write_text(json.dumps(rec))
+        entries.append(dict(index=i, name=sec["name"], file=f, video=None, status="complete", notes=[]))
+    res = {"format": "anduril-cal-run-result", "version": 1, "run": run["name"], "hash": run["hash"],
+           "appVersion": "synth", "device": "synth.py", "camera": {}, "sections": entries, "headers": []}
+    (out / "run.json").write_text(json.dumps(res, indent=1))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("sequence")
+    ap.add_argument("sequence", help="sequence timeline (sequences/*.json), or a run file (runs/*.json): then "
+                                     "OUT is a run result folder with one native recording per section")
     ap.add_argument("out")
     ap.add_argument("--exposure", choices=["1x", "8x", "short", "long"], default="1x")
     ap.add_argument("--scenario", choices=sorted(SCENARIOS), help="light / camera geometry "
@@ -389,6 +811,10 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     seq = json.loads(pathlib.Path(a.sequence).read_text())
+    if seq.get("format") == "anduril-cal-run":
+        out = make_run_folder(seq, a.out, seed=a.seed)
+        print(f"{out}: run {seq['name']}, {len(seq['sections'])} sections")
+        return
     rec = make_recording(seq, exposure=a.exposure, scenario=a.scenario, tick_hz=a.tick_hz, seed=a.seed)
     pathlib.Path(a.out).write_text(json.dumps(rec))
     print(f"{a.out}: {len(rec['samples']['t'])} frames")

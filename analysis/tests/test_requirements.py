@@ -85,18 +85,21 @@ def many(rid, ests, trues, limit, rel=True, required=None):
                 + f"max sigma {100 * s.max():.2f} %, {(z > 3).sum()}/{len(z)} beyond 3 sigma, rms z {rms:.2f}")
 
 
-def check_aux(m):
+def check_aux(m, allow_interpolated=False, a3_required=232):
+    """allow_interpolated: key values between two measured neighbours count as measured (native runs
+    measure every 2nd PWM value); a3_required: the number of PWM values p >= 24 the sequence has"""
     ec = m["exp_curve"]
     kv = {r["p"]: dict(r, value=r["f"], valid=r["f"] is not None) for r in ec["key_values"]}
     out = []
     for rid, ps, lim in (("A1", (24, 75, 127, 150), 0.03), ("A2", (2, 6), 0.10)):
         for p in ps:
+            st = kv[p]["status"]
             r = single(f"{rid} p={p}", kv[p], float(synth.exp_curve_true(p)), lim,
-                       measured=kv[p]["status"] == "measured")
+                       measured=st == "measured" or (allow_interpolated and st.startswith("interpolated")))
             out.append(r)
     pts = [dict(q, value=q["f"]) for q in ec["points"] if q["p"] >= 24]
     out.append(many("A3 p>=24", pts, [float(synth.exp_curve_true(q["p"])) for q in pts], 0.02,
-                    required=232))
+                    required=a3_required))
     tr = synth.range_ratios_true()
     for k in ("5-10", "10-15", "15-30"):
         out.append(single(f"A4 {k}", m["ranges"][k]["ratio"], tr[k], 0.003))

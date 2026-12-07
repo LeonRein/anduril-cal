@@ -15,6 +15,9 @@ uv run analysis/run.py data/*.json --out results/
 uv run analysis/run.py data/aux-1x.json data/aux-8x.json --sequence sequences/aux.json --out results/
 ```
 
+Native app runs (a run result folder with `run.json` and one recording per section, docs/RUNS.md):
+`uv run analysis/run.py RUN_FOLDER --out results/` (see "Native app runs" below).
+
 Recordings (the app's 1× and 8× exposure passes of one or more sequences) are grouped by sequence and
 matched to the timeline they were recorded with: the current `sequences/*.json`, or an older one in
 `analysis/legacy_sequences/` (by the recording's `sequenceInfo.total_ticks`, app v7; without it by the
@@ -203,6 +206,81 @@ combined ramp, and the path switch steps 5→6 and 50→51 from the comparison f
 - Frame time stamps have a constant offset to the exposure (absorbed in the fitted start time).
 - The sequence JSON is the one the firmware ran (`tools/sequences.py`).
 
+## Native app runs
+
+```bash
+uv run run.py RUN_FOLDER [RUN_FOLDER ...] --out ../results/          # or RUN_FOLDER/run.json
+uv run run.py RUN_FOLDER --run-file ../runs/switch.json --out ../results/
+uv run synth.py ../runs/switch.json /tmp/switch-run --seed 1           # a synthetic run folder
+```
+
+- Run file: `runs/<name>.json` with the hash in `run.json`, else `runs/*.json` / `legacy_runs/*.json` with
+  that name and hash; `--run-file` forces one (a hash mismatch is then reported). Each recording
+  `<index>-<name>.json` is matched to its section by index and name (run hash, section index and camera
+  mode checked); the coarse sync searches only near the app's `setupStartT` (else `headerEndT` +
+  `tail_dark` ticks; times are ms from the section's first frame). Missing recordings skip their
+  section. `exposurePlan` (ISO per exposure group) and `exposureChanges` (plan / gap / clip) are
+  reported; the analysis itself uses the per-frame `exposureMs` and `iso`.
+- Exposure groups: camera gain steps are not assumed linear. Results are taken within one exposure
+  group (ramp ratios via the repeated `overlap` level, exp-curve points normalized by their own group's
+  anchors, comparisons from alternating steps, the PWM-vs-CUR ruler check only within the primary
+  ruler's group, ruler groups spanning exposure groups split in the identity response fit), and
+  `measure.group_links` reports the light of the same setting across every group change (warning
+  above 0.5 % and 3 σ; table "Exposure groups" in the report).
+- Raw (linear) sections: frame time = time stamp + exposure / 2; frames right after an exposure × ISO
+  change are dropped, clipped frames (> 0.1 % saturated pixels) are not measured; dark level per frame
+  `a + b / (exposure × ISO / 100)` (b: the app's black level error in DN); camera response = identity
+  (units from the primary ruler group, other group scales fitted, ruler residuals and log-log slopes as
+  a linearity check); exp-curve anchors at linear PWM q < 255 are scaled by 255 / q; a ramp level
+  repeated at the start of the next exposure group (`overlap`) is a repeat, not a ramp step; pooled
+  frame noise is an rms (unbiased for 5-frame steps). One recording per section (no 1× / 8× merge);
+  `main` + `mainlow` give `ramp_combined`. Output as for older recordings (`<section>.json/.md/png`).
+- Aux run (runs/aux.json: sections `aux-r`, `aux-g`, `aux-b`, each LED on its own, every 2nd PWM value):
+  per section the usual aux results in that LED's units; `aux_combined.json` / `.md` combine them: one
+  exp curve from all colors with the cross-color check f_r / f_g, f_b / f_g (A6), key values (p = 75 and
+  127, not in the sequence, as the geometric mean of p ± 1: "interpolated"), the current range ratios
+  per color, combined and their agreement (χ², max |z|; the ranges are global in the chip), and the
+  linearity checks per color (PWM ruler log-log slopes, CUR ruler deviation).
+- Colour balance (section `aux-balance` of the aux run, `anducal/balance.py` → `aux_balance.json` / `.md`):
+  red, green, blue alone and white, 6× each, at the stock 30 mA / CUR 15:4:5 and at 5 mA / CUR 15 each.
+  Camera RGB → XYZ with the camera's DNG forward matrix of the calibration set closest to D65 (from
+  `cameraFacts`: forward matrix, colour matrix, calibration transform, reference illuminant), adapted
+  D50 → D65; the inverse colour matrices of both sets give the "matrix spread" (an indication of the
+  error for narrowband LEDs). Per LED and white: x, y and relative Y (1 = stock white); additivity
+  (white / (R+G+B) in camera RGB and Y); the stock white's CCT and Duv; integer CUR weights within the
+  stock limits (red 30, green 8, blue 10 mA → CUR ≤ 15/4/5) for D65 and 5000 K (closest in Δu'v', and
+  the brightest within 0.005), the exact fractions (PWM at the limits); equal-luminance factors for the
+  colours. Caveats in the report: the camera is not colorimetric; optical brighteners in white paper
+  fluoresce under blue (use a card without). Without cameraFacts: camera RGB only. Synthetic:
+  `synth.BALANCE_TRUTH` (LED chromaticities, luminance per mA, a positive XYZ → camera matrix, the
+  cameraFacts derived from it); tests in `tests/test_balance.py`.
+- Run files of older recordings are kept in `legacy_runs/` (found by name and hash); a folder without
+  run.json (app stopped early) is analyzed from its section recordings.
+- Timing for native recordings: linear light, coarse sync on its logarithm, end sync searched at ±3 %
+  of the start rate over the full template (short sections), boundaries with a contrast relative to
+  the level (> 5 % and > 6 σ), no steps shorter than 4 ticks.
+- Switch sections (`switch-*` / `ramp-*` blocks, `anducal/dips.py`): hs values (240 fps video) are
+  sRGB-decoded (approximately linear, a few % uncertain), raw ones used as they are. Per transition
+  (steps tagged up / down): settled levels (40–90 % of each step), profile −50…+400 ms, dip depth below
+  min(old, new), duration below 95 %, overshoot, settling time, fitted dip shape new · (1 − D e^(−t/τ)),
+  aggregated per (pair, direction, method); kick variants (run file `kicks`) side by side. Continuous
+  ramps: per-level light (median of the frames inside a 1-tick level at 240 fps, a regularized robust
+  deconvolution at 60 fps), non-decreasing except real inversions > 3 %, per direction (up passes read
+  ~10-20 % above down passes on the real light: a robust line of the ratio over the levels); per frame
+  the lowest / highest level its exposure (± timing margin) sees → signed deviations per level boundary
+  and pass: dip below min, spike above max (from 10 %, > 5 σ), a dip over several boundaries at its
+  onset (60 fps: `possible_onsets`). Plot `_ramps.png`: light vs time (log) with level boundaries.
+  `tests/data/switch_2026-12-03T20-01-39`: the first real switch run (without the video) as a fixture.
+  Output `<run>.json`, `<run>.md` ("Which transitions dip?", transitions, ramp dips) and per section
+  `<run>_<section>_profiles.png` / `_ramps.png`.
+- Tests: `tests/test_runs.py`, `tests/test_dips.py`, `tests/test_requirements_native.py` (A1–A6, M1–M4 on
+  the calibration run with raw sections; `uv run python tests/test_requirements_native.py` prints the
+  table). `synth.make_section_recording` / `make_run_folder`: raw 12-bit sensor with clipping, black
+  level error and jitter, exposure and ISO per group (`plan_from="measured"` or `"expect"`), a sensor
+  gain off ISO / 100 by `iso_gain_error` (0.4 % rms per ISO), the app's recording fields
+  (`setupStartT`, `exposurePlan`, `exposureChanges`, ...), hs 240 fps sRGB video, and the regulator dip
+  `synth.DIP_TRUTH`.
+
 ## Layout
 
 ```
@@ -217,5 +295,62 @@ anducal/measure.py   results of one recording
 anducal/merge.py     combine recordings
 anducal/report.py    JSON, Markdown, plots
 anducal/expmodel.py  models of the exp curve for extrapolation
+anducal/runs.py      native app run result folders and run files
+anducal/dips.py      switch run: dips at level changes, ramps
 tests/           pytest: synthetic 1× + 8× recordings, parameters recovered within 1 %
 ```
+
+## Findings: main LED dips at ramp level changes (2026-12-03)
+
+Measured on the Fireflies E12 / Lume10 with the native app on a Pixel 10 Pro XL, the light filming a
+white card (bright levels, 240 fps hs video, ~4 ms exposure) or a paper diffuser on the head (dim
+levels, raw at 60 fps, ~16.7 ms exposure). Recordings in `data/native/`, run files in
+`analysis/legacy_runs/` (switch `8ff41595…`, high `c5397757…`, kick `f52db2f5…`); reproduce with
+`uv run run.py ../data/native/<folder> --out <dir>`. Every transition was repeated 6 times per switching
+method (each 0.5 s hold), plus continuous ramps at Anduril's speed (one level per tick, 3 passes up and
+down per method). Depth = 1 − minimum / min(old, new level); a frame averages over its exposure, so the
+true minimum of a dip is lower than the 60 fps values below.
+
+**The dip: 5 → 6 (power path 1 → 2), only going up.**
+
+- switch run (raw 60 fps): 5 → 6 up with the stock switching (`anduril`) dips in 5 of 6 repetitions,
+  median depth 71 % (up to 85 %), about 35 ms below 95 % of the new level, recovery τ ≈ 27 ms; `dac0`
+  4/6 (47 %), `safe` 2/6, `kick` 0/6. 6 → 5 down: no dip with any method (0/24).
+- kick run (raw 60 fps): 5 → 6 up `anduril` 6/6, median depth 81 % (61–91 %), 38 ms; down 0/6 for every
+  method.
+- continuous ramps: the same dip at 5 → 6 going up (82–87 %, ~40 ms, spanning 2 levels), never going down.
+
+**No dip at the other switches.**
+
+- 38 ↔ 39 (Vref 1.024 → 2.5 V on path 2, 240 fps): no dip going up (0/24); going down a small undershoot
+  of ~6 % for ~20 ms (τ ≈ 30 ms), as on the neighbouring step 38 → 37 (an ordinary step response).
+- 50 ↔ 51 (power path 2 → 3): no dip in either direction (0/48). Going up a short overshoot instead: +5 %
+  with `anduril`, +33–56 % with `dac0` / `safe` / `kick`; in the continuous ramps a +40–50 % spike at
+  50 → 51 in every pass.
+- 124 ↔ 125 (Vref on path 3, high run, two recordings): no dip, ≤ 2.5 % either way.
+- Continuous ramps 54 → 130 (two recordings): no dips; one 12.5 % spike in 1 of 6 passes.
+- 3 ↔ 4 (Vref on path 1): no dip going up. At the dimmest levels (2–5) the down steps show short,
+  shallower undershoots (12–41 %) near the camera's noise floor at 60 fps; not the regulator dip, not
+  investigated further.
+
+**Kick variants** (kick run: after the change to path 2, DAC × factor for a few ms; 5 → 6 up, 6 per variant):
+
+| variant | kick | dips | depth (median, range) | duration (ms) |
+|---|---|---|---|---|
+| anduril | none | 6/6 | 81 % (61–91) | 38 |
+| kick | ×2, 8 ms | 1/6 | 0 % (0–19) | 11 |
+| kick15 | ×1.5, 8 ms | 3/6 | 36 % (0–84) | 40 |
+| kick15s | ×1.5, 4 ms | 3/6 | 22 % (0–77) | 22 |
+| kick125 | ×1.25, 8 ms | 5/6 | 55 % (3–87) | 36 |
+| kick2s | ×2, 4 ms | 4/6 | 69 % (0–91) | 41 |
+
+Only ×2 for 8 ms (`kick`) removes the dip reliably (also 0/6 in the switch run); no variant changes the
+down steps (all 0/6) or overshoots by more than 1 % (median).
+
+**Free recordings** (`data/native/free_*`: the stock firmware ramped by hand, phone auto exposure,
+240 fps, no timeline, so levels are not known): in the first recording each ramp up from moon shows a
+short dip at a low level, to about 12–34 % of the light just before, for 13–42 ms (in each of the 4
+ramp-ups), and none going down; consistent with the 5 → 6 dip in normal use. Both recordings also go completely dark for
+21–25 ms near the top of each ramp up (6 events): Anduril's intentional ceiling blink
+(`BLINK_AT_RAMP_CEIL`, a short blip when the smooth ramp reaches the ceiling, level 130 on this light;
+in the emulator the normal firmware drops 129 → 0 exactly there), not a regulator effect.

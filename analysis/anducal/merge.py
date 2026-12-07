@@ -13,6 +13,7 @@ with a model fitted on the measured range (see expmodel.py).
 import numpy as np
 
 from .expmodel import fit_models
+from .io import is_aux
 from .measure import estimate, fit_gain_offset, ramp_fit_ratios
 
 KEEP_FACTOR = 3.0
@@ -89,7 +90,7 @@ def merge_exp_curve(analyses, labels):
     for a, lab in zip(analyses, labels):
         for s in a["results"]["exp_series"]:
             series.append(dict(label=f"{lab}: {s['block']} ({s['led']})", rec=lab, block=s["block"],
-                               led=s["led"], anchored=s["normalization"] == "anchors",
+                               led=s["led"], anchored=s["normalization"].startswith("anchors"),
                                normalization=s["normalization"],
                                pts={q["p"]: q for q in s["points"]}))
     notes = []
@@ -171,8 +172,16 @@ def key_values(merged, model_info, preds, chosen, key_p=KEY_P):
             v, s = pred([p])
             model_vals[name] = dict(f=float(v[0]), sigma=float(s[0]))
         row["models"] = model_vals
+        lo_, hi_ = merged.get(p - 1), merged.get(p + 1)
         if m and m["valid"]:
             row.update(status="measured", f=m["f"], sigma=m["sigma"], sources=m["sources"])
+        elif m is None and lo_ and hi_ and lo_["valid"] and hi_["valid"]:
+            # not in the sequence (run files: every 2nd PWM value), both neighbours measured: their
+            # geometric mean (the curve is smooth on this scale); sigma: the mean relative sigma
+            f = float(np.sqrt(lo_["f"] * hi_["f"]))
+            rel = 0.5 * (lo_["sigma"] / lo_["f"] + hi_["sigma"] / hi_["f"])
+            row.update(status=f"interpolated (p {p - 1}, {p + 1})", f=f, sigma=f * rel,
+                       sources=sorted(set(lo_["sources"]) | set(hi_["sources"])))
         elif chosen:
             mv = model_vals[chosen]
             alt = [v["f"] for n, v in model_vals.items() if n != chosen]
@@ -308,6 +317,66 @@ def merge(seq, analyses):
     labels = [a["label"] for a in analyses]
     if len(set(labels)) < len(labels):
         labels = [f"{a['label']} [{i}]" for i, a in enumerate(analyses)]
-    res = merge_aux(analyses, labels) if seq["name"] == "aux" else merge_main(analyses, labels)
+    res = merge_aux(analyses, labels) if is_aux(seq["name"]) else merge_main(analyses, labels)
     res["recordings"] = labels
     return res
+
+
+# ---------------- native aux run: one section per LED (aux-r, aux-g, aux-b) ----------------
+
+def combine_aux_run(parts):
+    """the per-LED aux sections of a native run combined: parts {section name: (analyses, merged)}.
+    - exp curve: all exp series of all sections in one f(p) (merge_exp_curve), with the cross-color
+      check f_r / f_g, f_b / f_g (A6) and the key values;
+    - current range ratios per LED and combined (the ranges are global in the chip, so they must agree:
+      reduced chi2 and the largest pairwise z);
+    - CUR linearity per LED and combined per CUR value; the PWM ruler linearity (log-log slope) per LED.
+    Same keys as merge_aux (exp_curve, ranges, cur_linearity) plus per_led."""
+    analyses, labels = [], []
+    for name, (ans, _) in parts.items():
+        for a in ans:
+            analyses.append(a)
+            labels.append(f"{name}: {a['label']}" if len(ans) > 1 else name)
+    out = dict(sections=list(parts), exp_curve=merge_exp_curve(analyses, labels))
+    leds = {}
+    for name, (ans, m) in parts.items():
+        led = name[-1] if name.startswith("aux-") else name
+        lin = []
+        for a in ans:
+            for c, r in (a.get("responses") or {}).items():
+                for g in r.get("linearity") or []:
+                    if "slope" in g:
+                        lin.append(dict(channel=c, key=g["key"], slope=g["slope"], slope_sigma=g["slope_sigma"],
+                                        max_residual=g["max_residual"]))
+        cl = [c for c in m.get("cur_linearity", []) if c.get("valid")]
+        leds[led] = dict(section=name, ranges={k: v["ratio"] for k, v in m.get("ranges", {}).items()},
+                         cur_linearity=m.get("cur_linearity", []),
+                         cur_max_deviation=float(max(abs(c["value"] - 1) for c in cl)) if cl else None,
+                         ruler_linearity=lin)
+    out["per_led"] = leds
+    ranges = {}
+    keys = sorted({k for v in leds.values() for k in v["ranges"]})
+    for k in keys:
+        ests = [v["ranges"].get(k) for v in leds.values()]
+        labs = list(leds)
+        comb = combine(ests, labs)
+        good = [(lab, e) for lab, e in zip(labs, ests) if e and e.get("valid")]
+        agree = None
+        if len(good) >= 2:
+            vals = np.array([e["value"] for _, e in good])
+            sg = np.array([e["sigma"] for _, e in good])
+            w = 1 / sg ** 2
+            mean = float(np.sum(w * vals) / w.sum())
+            zs = [abs(a["value"] - b["value"]) / np.hypot(a["sigma"], b["sigma"])
+                  for i, (_, a) in enumerate(good) for _, b in good[i + 1:]]
+            agree = dict(chi2_reduced=float(np.sum(((vals - mean) / sg) ** 2) / (len(vals) - 1)),
+                         max_z=float(max(zs)), leds=[lab for lab, _ in good])
+        nominal = next((parts[v["section"]][1]["ranges"][k]["nominal"] for v in leds.values()
+                        if k in parts[v["section"]][1].get("ranges", {})), None)
+        ranges[k] = dict(ratio=comb, per_led={lab: e for lab, e in zip(labs, ests)}, agreement=agree,
+                         nominal=nominal)
+    out["ranges"] = ranges
+    cs = sorted({c["c"] for v in leds.values() for c in v["cur_linearity"]})
+    out["cur_linearity"] = [dict(c=c, **combine([next((x for x in v["cur_linearity"] if x["c"] == c), None)
+                                                 for v in leds.values()], list(leds))) for c in cs]
+    return out

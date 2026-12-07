@@ -5,6 +5,8 @@ import pathlib
 
 import numpy as np
 
+from . import dips as dips_mod
+from .io import is_aux
 from .measure import step_table
 
 
@@ -59,9 +61,9 @@ def key_values_md(ec):
         if r["f"] is None:
             L.append(f"| {r['p']} | – | | – | | {r['status']} | {mv} |")
             continue
-        st = r["status"] if r["status"] == "measured" else f"**{r['status']}**"
+        st = r["status"] if r["status"] == "measured" or r["status"].startswith("interpolated") else f"**{r['status']}**"
         L.append(f"| {r['p']} | {r['f']:.5g} | {r['sigma']:.2g} | {r['q']:.4g} | {r['q_sigma']:.2g} | {st} | {mv} |")
-    if any(r["status"] != "measured" for r in ec["key_values"]):
+    if any(r["status"] != "measured" and not r["status"].startswith("interpolated") for r in ec["key_values"]):
         L += ["", "Extrapolated values rely on the model fitted on the measured range: their ± combines the "
                   "statistical uncertainty of the chosen model with its difference to the other model. "
                   "See the model fit below."]
@@ -111,7 +113,7 @@ def report_md(seq, analyses, files, merged, plots):
     L = [f"# anduril-cal results: {seq['name']}", ""]
     if seq.get("_path"):
         L += [f"Timeline: `{seq['_path']}` ({seq['total_ticks']} ticks, {len(seq['steps'])} steps)", ""]
-    if seq["name"] == "aux" and "exp_curve" in merged:
+    if is_aux(seq["name"]) and "exp_curve" in merged:
         L += key_values_md(merged["exp_curve"])
     L += ["## Recordings", "",
           "| label | exposure factor | frames | tick rate (Hz) | rate drift | timing rms (ms) | dark | "
@@ -120,15 +122,39 @@ def report_md(seq, analyses, files, merged, plots):
     for a, f in zip(analyses, files):
         t = a["timing"]
         drift = (t["rate_end_hz"] / t["rate_start_hz"] - 1) * 100
-        dark = ", ".join(f"{c.upper()} {d['mean']:.2f}" for c, d in a["dark"].items())
-        noise = ", ".join(f"{c.upper()} {d['noise_per_frame']:.3f}" for c, d in a["dark"].items())
+        if a.get("linear"):
+            dark = ", ".join(f"{c.upper()} {d['mean']:.3g}" for c, d in a["dark"].items())
+            noise = ", ".join(f"{c.upper()} {d['noise_per_frame']:.3g}" for c, d in a["dark"].items())
+        else:
+            dark = ", ".join(f"{c.upper()} {d['mean']:.2f}" for c, d in a["dark"].items())
+            noise = ", ".join(f"{c.upper()} {d['noise_per_frame']:.3f}" for c, d in a["dark"].items())
         ef = f"{a['exposure_factor']:g}×" if a.get("exposure_factor") else "–"
         L.append(f"| {a['label']} | {ef} | {len(a['_rec_t'])} | {t['rate_hz']:.4f} | {drift:+.3f} % | "
                  f"{t.get('residual_rms_ms', float('nan')):.1f} | {dark} | {noise} | {a['n_saturated_steps']} |")
     L.append("")
     for a in analyses:
         L.append(f"- **{a['label']}**")
+        if a.get("camera"):
+            cam = a["camera"]
+            L.append(f"  - native app: camera mode {cam.get('mode')}, {cam.get('fps')} fps"
+                     + (", raw sensor values (linear, divided by exposure × ISO / 100)" if a.get("linear") else ""))
+        for c, dm in (a.get("dark_model") or {}).items():
+            L.append(f"  - dark level, channel {c.upper()}: {dm['a']:.4g} + {dm['b_dn']:.3g} DN / (exposure × ISO / 100) "
+                     f"(black level error), rms {dm['rms_dn']:.3g} DN")
         for c, r in a["responses"].items():
+            if r.get("linear"):
+                lin = "; ".join(f"{'/'.join(map(str, g['key']))}: slope {g['slope']:.4f} ± {g['slope_sigma']:.4f}"
+                                for g in r.get("linearity", []) if "slope" in g)
+                if not r["groups"]:
+                    L.append(f"  - camera response, channel {c.upper()}: identity (raw), {r.get('units')}")
+                    continue
+                L.append(f"  - camera response, channel {c.upper()}: identity (raw, linear); units of "
+                         f"{'/'.join(map(str, r['primary_used']))}; {len(r['groups'])} ruler groups; linearity check: "
+                         f"ruler rms {100 * r['ruler_rms_rel']:.2f} %, reduced chi² {r['chi2_reduced']:.2f}"
+                         + (f"; log-log slopes (1 = linear): {lin}" if lin else "")
+                         + (f", LED drift over the sequence {100 * r['led_drift']['value']:+.2f} ± "
+                            f"{100 * r['led_drift']['sigma']:.2f} %" if r.get("led_drift") else ""))
+                continue
             L.append(f"  - camera response, channel {c.upper()}: {len(r['groups'])} ruler groups "
                      f"({', '.join('/'.join(map(str, g['key'])) for g in r['groups'])}), "
                      f"camera range {r['dy_range'][0]:.2f} … {r['dy_range'][1]:.1f} above dark, "
@@ -140,8 +166,26 @@ def report_md(seq, analyses, files, merged, plots):
         for w in a["notes"]:
             L.append(f"  - note: {w}")
     L.append("")
+    for a in analyses:
+        links = a["results"].get("group_links")
+        if not links:
+            continue
+        L += [f"## Exposure groups: {a['label']}", "",
+              "Light of the same setting on both sides of an exposure group change (exposure and ISO may "
+              "change there; values are divided by exposure × ISO / 100): 1 if the camera gain steps are "
+              "exactly linear. Results are taken within one exposure group (ramp: the repeated level, exp "
+              "curve: the group's own anchors, comparisons: alternating steps), so a mismatch here does "
+              "not enter them; ruler groups spanning exposure groups are split.", "",
+              "| groups | exposure × ISO / 100 | via | n | ratio | deviation | z | |", "|---|---|---|---|---|---|---|---|"]
+        for x in links:
+            pe = x["exposure_iso"]
+            pe = f"{pe[0]:.3g} → {pe[1]:.3g}" if pe and None not in pe else "–"
+            dev = 100 * (x["ratio"]["value"] - 1) if x["ratio"]["value"] is not None else float("nan")
+            L.append(f"| g{x['groups'][0]} → g{x['groups'][1]} | {pe} | {x['via']} | {x['n']} | {fmt(x['ratio'], 5)} | "
+                     f"{dev:+.2f} % | {x['z']:+.1f} | {'ok' if x['ok'] else '**inconsistent**'} |")
+        L.append("")
 
-    if seq["name"] == "aux":
+    if is_aux(seq["name"]):
         L += ["## Current range ratios", "",
               "| ranges | nominal | ratio (merged) | q match | " + " | ".join(a["label"] for a in analyses) + " |",
               "|---|---|---|---|" + "---|" * len(analyses)]
@@ -300,8 +344,8 @@ def make_plots(seq, analyses, merged, out, name):
     save(fig, "timing")
 
     # camera response: one column per recording and camera channel
-    cols = [(a, c) for a in analyses for c in a["responses"]]
-    fig, axs = plt.subplots(2, len(cols), figsize=(6 * len(cols), 8), squeeze=False,
+    cols = [(a, c) for a in analyses for c in a["responses"] if a["responses"][c].get("groups")]
+    fig, axs = plt.subplots(2, max(len(cols), 1), figsize=(6 * max(len(cols), 1), 8), squeeze=False,
                             gridspec_kw=dict(height_ratios=[3, 1]))
     for j, (a, c) in enumerate(cols):
         r, cv = a["responses"][c], a["_curves"][c]
@@ -312,7 +356,8 @@ def make_plots(seq, analyses, merged, out, name):
             axr.semilogx(dy, 100 * np.array(g["residual"]), "o", ms=3)
         grid = np.geomspace(r["dy_range"][0] * 0.7, r["dy_range"][1] * 1.3, 300)
         ax.loglog(grid, cv(grid), "k-", lw=1)
-        ax.set_title(f"{a['label']}: camera response, channel {c.upper()}", fontsize=9)
+        ax.set_title(f"{a['label']}: camera response, channel {c.upper()}"
+                     + (" (identity: raw)" if r.get("linear") else ""), fontsize=9)
         ax.set_xlabel("camera value above dark")
         ax.set_ylabel("linear light (ruler units)")
         ax.legend(fontsize=7)
@@ -322,7 +367,7 @@ def make_plots(seq, analyses, merged, out, name):
     fig.tight_layout()
     save(fig, "response")
 
-    if seq["name"] == "aux":
+    if is_aux(seq["name"]):
         ec = merged["exp_curve"]
         p = np.arange(256)
         nom = 2.0 ** (12 * (p / 255 - 1))
@@ -361,7 +406,7 @@ def make_plots(seq, analyses, merged, out, name):
 
     # comparison zero crossings
     blocks = []
-    if seq["name"] == "aux":
+    if is_aux(seq["name"]):
         for k in analyses[0]["results"]["ranges"]:
             blocks.append((f"range {k} mA", lambda a, k=k: a["results"]["ranges"][k]["q_match"], "q"))
     else:
@@ -399,7 +444,7 @@ def make_plots(seq, analyses, merged, out, name):
         fig.tight_layout()
         save(fig, "comparisons")
 
-    if seq["name"] != "aux":
+    if not is_aux(seq["name"]):
         rr = [r for r in merged["ramp"] if r.get("ratio_to_previous") and r["ratio_to_previous"]["valid"]]
         fig, ax = plt.subplots(figsize=(11, 4.5))
         lv = np.array([r["level"] for r in rr])
@@ -431,3 +476,395 @@ def write_all(seq, analyses, files, merged, out, name):
     (out / f"{name}.json").write_text(json.dumps(data, indent=1))
     (out / f"{name}.md").write_text(report_md(seq, analyses, files, merged, plots))
     return [out / f"{name}.json", out / f"{name}.md"] + plots
+
+
+# ---------------- switch run: dips (anducal/dips.py) ----------------
+
+def _pct(x, d=1):
+    return "–" if x is None or not np.isfinite(x) else f"{100 * x:.{d}f} %"
+
+
+def _st(s, scale=1.0, fmt="{:.0f}", unit=""):
+    """median (min – max) of a _stats dict"""
+    if not s:
+        return "–"
+    m, lo, hi = (scale * s[k] for k in ("median", "min", "max"))
+    if s["n"] == 1 or abs(hi - lo) < 1e-12:
+        return fmt.format(m) + unit
+    return f"{fmt.format(m)}{unit} ({fmt.format(lo)}–{fmt.format(hi)})"
+
+
+def _path(p, v):
+    def one(a, b):
+        return f"{a}" if a == b else f"{a}→{b}"
+    pv = [f"P{x}/{'2.5' if y else '1.0'}" if x is not None else "?" for x, y in zip(p, v)]
+    return one(*pv)
+
+
+def kick_md(a):
+    """the kick variants (run file `kicks`: DAC factor and duration when the path goes up) side by side,
+    for every pair / direction they were tested at"""
+    kicks = a["kicks"]
+    rows = [r for r in a["summary"] if r["method"] in kicks or r["method"] == "anduril"]
+    pairs = sorted({(tuple(r["pair"]), r["direction"]) for r in rows if r["method"] in kicks},
+                   key=lambda x: (x[0], x[1] != "up"))
+    if not pairs:
+        return []
+    L = ["", "### Kick variants", "",
+         "Kick = after the change to a higher power path, DAC × factor for a few ms, then the level's DAC.", "",
+         "| transition | method | kick | dips | depth | min / new | duration (ms) | overshoot | settling (ms) |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    for pair, d in pairs:
+        for r in sorted([r for r in rows if tuple(r["pair"]) == pair and r["direction"] == d],
+                        key=lambda r: (r["method"] != "anduril", r["method"])):
+            k = kicks.get(r["method"])
+            kk = f"×{k['factor']:g}, {k['ms']:g} ms" if k else "none"
+            dip = f"**{r['n_dip']}/{r['n']}**" if r["n_dip"] else f"0/{r['n']}"
+            L.append(f"| {r['transition']} {d} | {r['method']} | {kk} | {dip} | {_st(r['depth'], 100, '{:.1f}', ' %')} | "
+                     f"{_st(r['min_rel_new'], fmt='{:.3f}')} | {_st(r['duration_ms'])} | "
+                     f"{_st(r['overshoot'], 100, '{:.1f}', ' %')} | {_st(r['settling_ms'])} |")
+    return L
+
+
+def switch_md(run_name, sections, plots=()):
+    L = [f"# anduril-cal results: {run_name} (main LED level changes, time resolved)", "",
+         "Every transition of the switch blocks (a level pair a ↔ b, repeated, per switching method) and "
+         "the continuous ramps (one level per tick), measured with the section's camera mode. Light "
+         "values are relative to the new level's settled value (median over 40–90 % of the step). "
+         "**Dip**: the light falls more than "
+         f"{100 * dips_mod.DIP_MIN:.0f} % (and {dips_mod.DIP_Z:.0f} σ of the frame noise) below min(old, new); "
+         "depth = 1 − min / min(old, new); duration = until the light stays ≥ 95 % of the new level (up) / "
+         "of min(old, new) (down); recovery τ and the remaining fraction from a fit of "
+         "new · (1 − D e^(−t/τ)), averaged over each frame's exposure; settling = until within ±2 % (or 3 σ) "
+         "of the new level. Each frame averages the light over its exposure, so short dips look shallower "
+         "than they are (see the exposure below).", ""]
+    for a in sections:
+        t = a["timing"]
+        ex = a.get("exposure_ms")
+        L += [f"## {a['section']}: {a['mode']} at {a['fps']:.0f} fps, channel {a['channel'].upper()}", "",
+              f"- signal: {a['signal']}; exposure {_st(ex, fmt='{:.2f}', unit=' ms') if ex else 'unknown'}; "
+              f"frame noise {_pct(a['noise_rel'], 2)} of the level",
+              f"- timing: tick rate {t['rate_hz']:.4f} Hz, {t.get('n_used', 0)} step boundaries, "
+              f"rms {t.get('residual_rms_ms', float('nan')):.2f} ms"]
+        for w in a["warnings"]:
+            L.append(f"- **warning:** {w}")
+        for n in a["notes"]:
+            L.append(f"- note: {n}")
+        L += ["", "### Which transitions dip?", "",
+              "| pair | power path / Vref | dips going up | dips going down | only up? | methods without a dip |",
+              "|---|---|---|---|---|---|"]
+        summ = {(tuple(r["pair"]), r["direction"], r["method"]): r for r in a["summary"]}
+        for v in a["verdict"]:
+            pair = tuple(v["pair"])
+            ex_up = next((r for r in a["summary"] if tuple(r["pair"]) == pair and r["direction"] == "up"), None)
+            pp = _path(ex_up["path"], ex_up["vref"]) if ex_up else ""
+
+            def dd(d):
+                if not v[d]["methods"]:
+                    return "–"
+                if not v[d]["dips"]:
+                    return f"no ({', '.join(v[d]['methods'])})"
+                return "; ".join(f"**{m}** {x['n_dip']}/{x['n']}, depth {_pct(x['depth'], 0)}, "
+                                 f"{x['duration_ms']:.0f} ms" for m, x in v[d]["dips"].items())
+            only = "yes" if v["only_up"] else ("–" if not v["dips"] else "no")
+            avoid = ", ".join(v["avoided_by"]) if v["dips"] else "(no dip)"
+            if v["dips"] and not v["avoided_by"]:
+                avoid = "none"
+            L.append(f"| {pair[0]}↔{pair[1]} | {pp} | {dd('up')} | {dd('down')} | {only} | {avoid} |")
+        L += ["", "### Transitions", "",
+              "Median over the repetitions (range in brackets).", "",
+              "| transition | method | dips | depth | min / new | duration (ms) | recovery τ (ms) | remaining | "
+              "overshoot | settling (ms) | new / old (nominal) |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for r in a["summary"]:
+            dip = f"**{r['n_dip']}/{r['n']}**" if r["n_dip"] else f"0/{r['n']}"
+            ratio = _st(r["ratio"], fmt="{:.3f}") + (f" ({r['expected_ratio']:.3f})"
+                                                       if np.isfinite(r["expected_ratio"] or np.nan) else "")
+            L.append(f"| {r['transition']} {r['direction']} | {r['method']} | {dip} | "
+                     f"{_st(r['depth'], 100, '{:.1f}', ' %')} | {_st(r['min_rel_new'], fmt='{:.3f}')} | "
+                     f"{_st(r['duration_ms'])} | {_st(r['tau_ms'])} | {_st(r['remaining'], fmt='{:.2f}')} | "
+                     f"{_st(r['overshoot'], 100, '{:.1f}', ' %')} | {_st(r['settling_ms'])} | {ratio} |")
+        if a.get("kicks"):
+            L += kick_md(a)
+        rp = a.get("ramps")
+        if rp:
+            npas = rp.get("n_passes") or {}
+            ty = rp.get("typical") or {}
+            L += ["", "### Continuous ramps", "",
+                  f"Blocks {', '.join(rp['blocks'])}; passes per method and direction: "
+                  + ", ".join(f"{k} {n}" for k, n in npas.items()) + ". Per level boundary and pass: dip = "
+                  "1 − light / the lowest level the frame's exposure can see (± "
+                  f"{rp['margin_ms']:.1f} ms timing margin), spike = light / the highest − 1. Levels: the "
+                  "non-decreasing staircase fitted to all passes (median of the frames inside a level; at 60 fps, "
+                  "where a frame is as long as a level, a deconvolution), per direction (a robust line of the ratio up or down / all over the levels). "
+                  "Reported from "
+                  f"{100 * rp['threshold']:.0f} %; a dip over several boundaries at its onset (at 60 fps "
+                  "the onset can be one of two boundaries: \"or\")."
+                  + (f" Up passes vs down passes, same level: {_st(rp['up_vs_down'], 100, '{:+.1f}', ' %')}."
+                     if rp.get("up_vs_down") else "")
+                  + (f" Typical (median / 90 %) of all boundaries: dip {_pct(ty.get('dip_median'))} / "
+                     f"{_pct(ty.get('dip_p90'))}, spike {_pct(ty.get('spike_median'))} / {_pct(ty.get('spike_p90'))}."
+                     if ty.get("dip_median") is not None else ""), ""]
+            if rp["summary"]:
+                L += ["| method | direction | at transition | path / Vref | dips | depth | duration (ms) | "
+                      "levels | spikes | overshoot |", "|---|---|---|---|---|---|---|---|---|---|"]
+                for r in rp["summary"]:
+                    po = [o for o in r.get("possible_onsets") or [] if o != r["transition"]]
+                    tr = r["transition"] + (f" (or {', '.join(po)})" if po else "")
+                    L.append(f"| {r['method']} | {r['direction']} | {tr} | {_path(r['path'], r['vref'])} | "
+                             f"{r['n_dip']}/{r['n_seen']} | {_st(r['depth'], 100, '{:.1f}', ' %')} | "
+                             f"{_st(r['duration_ms'])} | {_st(r['levels_spanned'])} | {r['n_spike']}/{r['n_seen']} | "
+                             f"{_st(r['overshoot'], 100, '{:.1f}', ' %')} |")
+            else:
+                L.append(f"No dips or spikes in {len(rp['passes'])} ramp passes.")
+            if rp["non_monotone"]:
+                L += ["", "Levels not brighter than the level below (unconstrained fit; the staircase used is "
+                          "made non-decreasing): " + ", ".join(f"{x['level']} (×{x['ratio_to_below']:.3f})"
+                                                               for x in rp["non_monotone"])]
+        L.append("")
+        for p in plots:
+            if f"_{a['section']}_" in p.name:
+                L.append(f"![{p.stem}]({p.name})")
+        L.append("")
+    L += ["## Assumptions", "",
+          "- hs (240 fps video): camera values are decoded with the sRGB curve; the phone's real video tone "
+          "curve is unknown, so depths and ratios are approximate (a few %); timing is not affected.",
+          "- raw: values are linear (black-level corrected, divided by exposure × ISO / 100).",
+          "- A frame averages the light over its exposure: dips shorter than the exposure are smoothed; the "
+          "fitted τ / remaining fraction account for it, the raw depth does not.",
+          "- Times: the middle of each frame's exposure (sensor time stamp + exposure / 2), the step "
+          "boundaries from the section's own timing fit.", ""]
+    return "\n".join(L)
+
+
+def switch_plots(run_name, sections, out):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    files = []
+    base_colors = {"anduril": "tab:blue", "dac0": "tab:orange", "safe": "tab:green", "kick": "tab:red"}
+    extra = ["tab:purple", "tab:brown", "tab:pink", "tab:olive", "tab:cyan", "tab:gray"]
+    for a in sections:
+        names = []
+        for r in a["transitions"]:
+            if r.get("method") and r["method"] not in names:
+                names.append(r["method"])
+        colors = {m: base_colors.get(m) for m in names}
+        k = 0
+        for m in names:
+            if colors[m] is None:
+                colors[m] = extra[k % len(extra)]
+                k += 1
+        pairs = sorted({tuple(r["pair"]) for r in a["transitions"] if r.get("valid")})
+        if pairs:
+            fig, axs = plt.subplots(len(pairs), 2, figsize=(12, 2.6 * len(pairs)), squeeze=False, sharex=True)
+            for row, pair in zip(axs, pairs):
+                for ax, d in zip(row, ("up", "down")):
+                    for m in colors:
+                        rs = [r for r in a["transitions"] if r.get("valid") and tuple(r["pair"]) == pair
+                              and r["direction"] == d and r["method"] == m]
+                        for k, r in enumerate(rs):
+                            x, y = r["_profile"]
+                            ax.plot(x, y, "-", lw=0.6, color=colors[m], alpha=0.6,
+                                    label=f"{m} ({len(rs)})" if k == 0 else None)
+                    ax.axhline(1, color="k", lw=0.5)
+                    ax.axhline(dips_mod.RECOVER, color="0.6", lw=0.5, ls=":")
+                    ax.axvline(0, color="k", lw=0.5, ls="--")
+                    a0, b0 = (pair if d == "up" else pair[::-1])
+                    ax.set_title(f"{a['section']}: {a0}→{b0} ({d})", fontsize=9)
+                    ax.set_ylabel("light / new level")
+                    if ax.get_legend_handles_labels()[0]:
+                        ax.legend(fontsize=7, loc="lower right")
+            for ax in axs[-1]:
+                ax.set_xlabel("ms after the level change")
+            fig.tight_layout()
+            p = out / f"{run_name}_{a['section']}_profiles.png"
+            fig.savefig(p, dpi=100)
+            plt.close(fig)
+            files.append(p)
+        rp = a.get("ramps")
+        if rp and rp.get("_rows"):
+            rows_ = rp["_rows"]
+            fig, axs = plt.subplots(len(rows_), 1, figsize=(16, 2.8 * len(rows_)), squeeze=False)
+            for ax, rw in zip(axs[:, 0], rows_):
+                t0 = rw["edges"][0]
+                x = (rw["t"] - t0) / 1000
+                ax.semilogy(x, np.maximum(rw["v"], 1e-9), ".", ms=1.5, color="tab:blue", label="light")
+                ax.semilogy(x, np.maximum(rw["model"], 1e-9), "-", lw=0.6, color="k", label="staircase")
+                for e in rw["edges"]:
+                    ax.axvline((e - t0) / 1000, color="0.85", lw=0.3, zorder=0)
+                blk = rw["block"]
+                for p in rp["passes"]:
+                    if p["block"] != blk:
+                        continue
+                    for d in p["dips"]:
+                        ax.annotate(f"{d['transition']} −{100 * d['depth']:.0f}%", ((d["t_ms"] - t0) / 1000, ax.get_ylim()[0]),
+                                    fontsize=6, color="tab:red", rotation=90, va="bottom")
+                    for d in p["spikes"]:
+                        ax.annotate(f"{d['transition']} +{100 * d['overshoot']:.0f}%", ((d["t_ms"] - t0) / 1000, ax.get_ylim()[1]),
+                                    fontsize=6, color="tab:green", rotation=90, va="top")
+                ax.set_title(f"{a['section']}: {blk} (gray: level boundaries; red: dips, green: spikes)", fontsize=9)
+                ax.set_ylabel("light")
+                ax.legend(fontsize=7, loc="lower right")
+            axs[-1, 0].set_xlabel("s after the block start")
+            fig.tight_layout()
+            p = out / f"{run_name}_{a['section']}_ramps.png"
+            fig.savefig(p, dpi=100)
+            plt.close(fig)
+            files.append(p)
+    return files
+
+
+def write_switch(run_name, sections, out, files=None, run_info=None):
+    """<out>/<run>.json, <run>.md and the profile / ramp plots of the switch sections"""
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    plots = switch_plots(run_name, sections, out)
+    data = dict(format="anduril-cal-switch-results", version=1, run=run_name, run_info=run_info,
+                sections=[dict(a, file=str(f) if f else None) for a, f in zip(sections, files or [None] * len(sections))])
+    (out / f"{run_name}.json").write_text(json.dumps(clean(data), indent=1))
+    (out / f"{run_name}.md").write_text(switch_md(run_name, sections, plots))
+    return [out / f"{run_name}.json", out / f"{run_name}.md"] + plots
+
+
+def aux_run_md(comb):
+    L = [f"# anduril-cal results: aux LEDs, all colors ({', '.join(comb['sections'])})", "",
+         "Each LED was measured in its own section (rulers, exp curve, low end, current ranges). Here: the "
+         "exponential PWM curve from all of them, the same-curve check across colors, the current range "
+         "ratios per color (global in the chip: they must agree) and the linearity checks per color.", ""]
+    L += key_values_md(comb["exp_curve"])
+    L += ["## Current range ratios per color", "",
+          "| ranges | nominal | combined | " + " | ".join(comb["per_led"]) + " | agreement |",
+          "|---|---|---|" + "---|" * len(comb["per_led"]) + "---|"]
+    for k, v in comb["ranges"].items():
+        ag = v.get("agreement")
+        ags = f"χ²/dof {ag['chi2_reduced']:.2f}, max \\|z\\| {ag['max_z']:.2f}" if ag else "–"
+        per = " | ".join(fmt(v["per_led"].get(led), 5) for led in comb["per_led"])
+        nom = f"{v['nominal']:.3g}" if v.get("nominal") else ""
+        L.append(f"| {k} mA | {nom} | {fmt(v['ratio'], 5)} | {per} | {ags} |")
+    L += ["", "## Linearity per color", "",
+          "| LED | PWM ruler log-log slope (1 = linear) | CUR ruler: max deviation from c / 15 |", "|---|---|---|"]
+    for led, v in comb["per_led"].items():
+        sl = "; ".join(f"{'/'.join(map(str, g['key']))}: {g['slope']:.4f} ± {g['slope_sigma']:.4f}"
+                       for g in v["ruler_linearity"])
+        dev = f"{100 * v['cur_max_deviation']:.2f} %" if v["cur_max_deviation"] is not None else "–"
+        L.append(f"| {led} | {sl or '–'} | {dev} |")
+    L += exp_curve_md(comb["exp_curve"])
+    L.append("")
+    return "\n".join(L)
+
+
+def write_aux_run(comb, out, name="aux_combined"):
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json.dumps(clean(dict(format="anduril-cal-aux-run", version=1, **comb)), indent=1))
+    (out / f"{name}.md").write_text(aux_run_md(comb))
+    return [out / f"{name}.json", out / f"{name}.md"]
+
+
+# ---------------- aux colour balance (anducal/balance.py) ----------------
+
+def _xy(r):
+    return f"{r['x']:.4f}, {r['y']:.4f}" if r and r.get("x") is not None else "–"
+
+
+def balance_md(an):
+    L = ["# anduril-cal results: aux LED colour balance", "",
+         "Red, green, blue alone and white (all three), 6 repetitions each, in two blocks: `balance-max` "
+         "(30 mA range, CUR 15 : 4 : 5, the stock white balance and the stock per-colour current limits "
+         "red 30 mA, green 8 mA, blue 10 mA) and `balance-5ma` (5 mA range, CUR 15 each: equal currents). "
+         "Raw camera values (linear), dark level subtracted.", "",
+         "**Caveats.** A phone camera is not colorimetric (its spectral sensitivities are not a linear "
+         "combination of the CIE colour matching functions), so the chromaticities of narrowband LEDs "
+         "can be off by several 0.01 in x, y, and luminance ratios by several %. White paper with optical "
+         "brighteners fluoresces under blue light (blue reads too bright, white too cool): use a card "
+         "without brighteners. The card's colour and stray light enter the result. Treat the "
+         "recommendations as a starting point to check by eye.", ""]
+    for w in an["warnings"]:
+        L.append(f"- **warning:** {w}")
+    for n in an["notes"]:
+        L.append(f"- note: {n}")
+    mt = an.get("matrix")
+    if mt:
+        L += ["", f"Camera RGB → XYZ: the camera's DNG forward / colour matrix for **{mt['illuminant']}** "
+                  f"({mt['cct']} K; the set closest to D65), adapted from D50 to D65 (Bradford). "
+                  + "'Matrix spread': the largest Δxy to the chromaticity from the inverse colour matrices "
+                    f"(XYZ → camera, unadapted) of both calibration sets ({mt['illuminant']}"
+                  + (f", {mt['other']}" if mt.get("other") else "") + "): an indication of the matrix error for "
+                    "these narrowband lights (0 for a colorimetric camera).",
+              "Y is relative: 1 = the stock white (balance-max)."]
+    L += ["", "## Camera RGB (per LED and white)", "",
+          "| block | light | CUR | R | G | B | white / (R+G+B) |", "|---|---|---|---|---|---|---|"]
+    for blk, leds in an["blocks"].items():
+        add = leds.get("_additivity_rgb")
+        for led in ("r", "g", "b", "white"):
+            b = leds.get(led)
+            if not b:
+                continue
+            rgb = " | ".join(f"{v:.4g} ± {s:.2g}" for v, s in zip(b["rgb"], b["sigma"]))
+            ad = (", ".join(f"{v:.3f}" for v in add["ratio"]) if add and led == "white" else "")
+            L.append(f"| {blk} | {led} | {'/'.join(map(str, b['cur']))} @ {b['imax']} mA | {rgb} | {ad} |")
+    col = an.get("colour")
+    if col:
+        L += ["", "## Chromaticity and luminance", "",
+              "| block | light | x, y | ± (x, y) | Y (rel.) | matrix spread Δxy | CCT / Duv |",
+              "|---|---|---|---|---|---|---|"]
+        for blk, leds in col.items():
+            for led in ("r", "g", "b", "white"):
+                r = leds.get(led)
+                if not r:
+                    continue
+                om = f"{r['other_matrix']['dxy']:.4f}" if r.get("other_matrix") else "–"
+                cc = f"{r['cct']:.0f} K / {r['duv']:+.4f}" if "cct" in r else ""
+                L.append(f"| {blk} | {led} | {_xy(r)} | {r['sigma_x']:.4f}, {r['sigma_y']:.4f} | "
+                         f"{r['Y']:.4f} ± {r['sigma_Y']:.2g} | {om} | {cc} |")
+        L += ["", "Additivity (white vs red + green + blue, same block):", ""]
+        for blk, leds in col.items():
+            a = leds.get("_additivity")
+            if a:
+                L.append(f"- {blk}: Y(white) / ΣY = {a['Y_white_over_sum']:.4f}; chromaticity of the sum "
+                         f"{a['sum_x']:.4f}, {a['sum_y']:.4f} (Δxy to the white {a['dxy']:.4f})")
+        if "balance-5ma" in col and all(k in col["balance-5ma"] for k in "rgb"):
+            y5 = {k: col["balance-5ma"][k]["Y"] for k in "rgb"}
+            L += ["", "Luminance at equal current (5 mA range, CUR 15 each): "
+                      + ", ".join(f"{k} {v / y5['g']:.3f}" for k, v in y5.items()) + " (relative to green)."]
+    rec = an.get("recommendation")
+    if rec:
+        st = rec.get("stock")
+        L += ["", "## Recommendations (30 mA range, CUR within the stock current limits)", "",
+              f"CUR limits {'/'.join(map(str, rec['limits_cur']))} (red {rec['limits_ma'][0]:g} mA, green "
+              f"{rec['limits_ma'][1]:g} mA, blue {rec['limits_ma'][2]:g} mA); light ∝ CUR (checked by the CUR "
+              "rulers, A5). Chromaticity error Δu'v' (CIE 1976)."]
+        if st:
+            L += ["", f"**Stock {'/'.join(map(str, st['cur']))}**: x, y = {st['x']:.4f}, {st['y']:.4f}; "
+                      f"CCT {st['cct']:.0f} K, Duv {st['duv']:+.4f}; Δu'v' to D65 {st['duv_to_d65']:.4f}."]
+        L += ["", "| target | x, y | closest CUR r/g/b | Δu'v' | Y | brightest with Δu'v' ≤ "
+                  f"{list(rec['targets'].values())[0]['tolerance_duv']:g} | Δu'v' | Y | exact (fraction of the limits) |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for name, t in rec["targets"].items():
+            c, b = t["closest"], t["brightest_ok"]
+            ex = ("/".join(f"{w:.3f}" for w in t["exact"]["fraction_of_limit"]) + f" (Y {t['exact']['Y']:.3f})"
+                  if t.get("exact") else "not reachable")
+            L.append(f"| {name} | {t['target']['x']:.4f}, {t['target']['y']:.4f} | {'/'.join(map(str, c['cur']))} | "
+                     f"{c['duv']:.4f} | {c['Y']:.3f} | {'/'.join(map(str, b['cur']))} | {b['duv']:.4f} | {b['Y']:.3f} | {ex} |")
+        eq = rec.get("equal_luminance")
+        if eq:
+            L += ["", "**Equal luminance of the colours** (so that the hues have the same Y): factors on the "
+                      "limits " + ", ".join(f"{k} {v:.3f}" for k, v in zip("rgb", eq["factor"]))
+                  + f"; as CUR {'/'.join(map(str, eq['cur']))} (exact {', '.join(f'{v:.2f}' for v in eq['cur_exact'])}), "
+                    f"remaining spread {100 * eq['spread']:.0f} %; or PWM at the limits "
+                  + "/".join(f"{v:.0f}" for v in eq["pwm_at_limits"]) + "."]
+        L += ["", "The exact weights can be reached with PWM at the CUR limits (fine balance); integer CUR alone "
+                  "gives the steps above."]
+    L.append("")
+    return "\n".join(L)
+
+
+def write_balance(an, out, name="aux_balance", file=None):
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json.dumps(clean(dict(format="anduril-cal-aux-balance", version=1,
+                                                            file=str(file) if file else None, **an)), indent=1))
+    (out / f"{name}.md").write_text(balance_md(an))
+    return [out / f"{name}.json", out / f"{name}.md"]

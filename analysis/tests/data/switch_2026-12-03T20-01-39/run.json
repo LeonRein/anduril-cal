@@ -1,0 +1,47 @@
+{
+ "format": "anduril-cal-run-result",
+ "version": 1,
+ "name": "switch",
+ "run": 2,
+ "title": "Ramp switches (time resolved)",
+ "hash": "8ff41595897cffd3",
+ "hash8": 143,
+ "appVersion": "native-0.2",
+ "device": "Google Pixel 10 Pro XL (Android 17)",
+ "startedAt": "2026-12-03T20:01:39+0100",
+ "finishedAt": "2026-12-03T20:08:01+0100",
+ "ok": true,
+ "summary": "2 of 2 sections recorded. Folder: switch_2026-12-03T20-01-39",
+ "camera": {
+  "minExposureNs": 26345,
+  "maxExposureNs": {"30": 33333333, "240": 4166666, "60": 16666666},
+  "minIso": 21,
+  "maxIso": 5333,
+  "aeStepEv": 0.1666667,
+  "info": "raw RAW10 2016x1136 @60 fps, black 64.0, white 1023, CFA GBRG; levels scaled x0.250"
+ },
+ "sections": [
+  {
+   "index": 0,
+   "name": "switch-bright",
+   "file": "0-switch-bright.json",
+   "video": "0-switch-bright.mp4",
+   "status": "ok",
+   "notes": []
+  },
+  {
+   "index": 1,
+   "name": "switch-dim",
+   "file": "1-switch-dim.json",
+   "video": null,
+   "status": "ok",
+   "notes": []
+  }
+ ],
+ "headers": [
+  {"endNs": 4199414915092993, "run": 2, "section": 0, "hash8": 143, "tickHz": 63.96227, "accepted": true},
+  {"endNs": 4199681957956374, "run": 2, "section": 1, "hash8": 143, "tickHz": 64.3846, "accepted": true}
+ ],
+ "listenFiles": [],
+ "notes": []
+}

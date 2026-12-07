@@ -6,9 +6,26 @@ import re
 
 import numpy as np
 
-DARK, MAIN, AUX = 1, 2, 3
+DARK, MAIN, AUX, LEVEL = 1, 2, 3, 4      # LEVEL: a ramp level of the Lume10 table (main LED; run files)
 LEDS = "rgb"     # aux LED index -> camera channel of the same color
 PROBE_MARGIN_MS = 1000.0   # frames this long before the app's first probe exposure switch are not used
+
+# native app recordings (docs/RUNS.md, "Section recording")
+TAIL_DARK_TICKS = 24       # the setup window starts this many ticks after the header's end (headerEndT)
+TICK_HZ_NOMINAL = 64.0
+EXPOSURE_SWITCH_REL = 1e-3  # a frame whose exposure x ISO differs from the previous frame's by more: dropped
+CLIP_SAT = 0.001           # raw: frames with more saturated ROI pixels are clipped (dropped from measurements)
+
+
+def srgb_inv(y):
+    """sRGB decoding, y in 0..1 -> linear 0..1"""
+    y = np.clip(np.asarray(y, dtype=float), 0.0, 1.0)
+    return np.where(y <= 0.04045, y / 12.92, ((y + 0.055) / 1.055) ** 2.4)
+
+
+def is_aux(name):
+    """aux LED sequences: the old combined "aux" and the native per-LED sections aux-r / aux-g / aux-b"""
+    return name == "aux" or str(name).startswith("aux-")
 
 
 def aux_led(step):
@@ -39,7 +56,7 @@ def step_channel(step, default):
     if step["kind"] == AUX:
         led = aux_led(step)
         return LEDS[led] if led is not None else default
-    if step["kind"] == MAIN:
+    if step["kind"] in (MAIN, LEVEL):
         return default
     return None
 
@@ -72,6 +89,23 @@ def load_sequence(path_or_dict):
     return seq
 
 
+def _camera_results(data, t, key):
+    """per-frame exposure (ms) / ISO from a separate `cameraResults` table {t, exposureMs, iso} (the
+    first native prototype wrote them there), matched to the frames by the nearest time stamp"""
+    cr = data.get("cameraResults")
+    src = (cr or {}).get({"exposure": "exposureMs"}.get(key, key))
+    if not cr or src is None or not cr.get("t"):
+        return None
+    tc = np.asarray(cr["t"], dtype=float)
+    v = np.asarray([np.nan if x is None else x for x in src], dtype=float)
+    tf = np.asarray([np.nan if x is None else x for x in t], dtype=float)
+    if len(tc) < 2:
+        return [float(v[0])] * len(tf)
+    j = np.clip(np.searchsorted(tc, tf), 1, len(tc) - 1)
+    j = np.where(np.abs(tc[j - 1] - tf) <= np.abs(tc[j] - tf), j - 1, j)
+    return v[j].tolist()
+
+
 class Recording:
     """Frame samples of one recording, sorted by time. Times in ms."""
 
@@ -86,8 +120,26 @@ class Recording:
         self.warnings = []
         self.notes = []
         s = data["samples"]
-        cols = {k: np.asarray([np.nan if v is None else v for v in s[k]], dtype=float)
-                for k in ("t", "r", "g", "b", "sat")}
+        # native app (docs/RUNS.md): one recording per section, raw (linear) or hs (240 fps video) frames
+        # with the exposure time and ISO of every frame
+        self.native = data.get("source") == "native" or "linear" in data
+        self.linear = bool(data.get("linear"))
+        self.camera = data.get("camera") or {}
+        self.mode = self.camera.get("mode") or ("raw" if self.linear else None)
+        keys = ["t", "r", "g", "b", "sat"]
+        if self.native:
+            keys += ["exposure", "iso"]
+        cols = {}
+        for k in keys:
+            src = s.get({"exposure": "exposureMs"}.get(k, k))
+            if src is None and k in ("exposure", "iso"):
+                src = _camera_results(data, s["t"], k)
+            if src is None and k == "sat" and self.native:
+                src = [0.0] * len(s["t"])
+            cols[k] = np.asarray([np.nan if v is None else v for v in src], dtype=float)
+        if self.native and np.isfinite(cols["exposure"]).any():
+            # sensor time stamps mark the start of the exposure: use its middle (like the light integral)
+            cols["t"] = cols["t"] + np.nan_to_num(cols["exposure"], nan=0.0) / 2
         ok = np.isfinite(cols["t"]) & np.isfinite(cols["r"]) & np.isfinite(cols["g"]) & np.isfinite(cols["b"])
         if (~ok).any():
             self.warnings.append(f"{(~ok).sum()} samples with missing values dropped")
@@ -99,7 +151,7 @@ class Recording:
         keep = np.concatenate([[True], np.diff(self.t) > 0])
         if (~keep).any():
             self.warnings.append(f"{(~keep).sum()} samples with duplicate time stamps dropped")
-            for k in ("t", "r", "g", "b", "sat"):
+            for k in keys:
                 setattr(self, k, getattr(self, k)[keep])
         if len(self.t) < 100:
             raise ValueError(f"{name}: only {len(self.t)} samples")
@@ -166,6 +218,118 @@ class Recording:
             self.notes.append(f"recording stopped: {self.stop_reason}")
         for n in data.get("notes") or []:
             self.notes.append(f"app: {n}")
+        self.measure_frames = self.locked
+        if self.native:
+            self._native_frames(data)
+
+    def _native_frames(self, data):
+        """native app: the setup window from the decoded header, exposure switch and clipped frames.
+        raw (linear): values are divided by exposure x ISO / 100, so frames with other exposures are
+        comparable: every frame is used except the first one after an exposure change (switch frames)
+        and, for measurements, clipped ones. hs: AE locked at exposureLockedT (the base rules above)."""
+        self.run = data.get("run") or {}
+        self.section = data.get("section")
+        self.header_end_t = data.get("headerEndT")          # (ms from the first frame: usually negative)
+        self.setup_start_t = data.get("setupStartT")        # the app's estimate of the setup window start
+        self.tick_hz_app = data.get("tickHz")
+        self.end_sync_t = data.get("endSyncT")
+        self.exposure_plan = data.get("exposurePlan") or {}
+        self.exposure_changes = [c for c in data.get("exposureChanges") or [] if isinstance(c, dict)]
+        if self.preview_start_t is None and self.setup_start_t is not None:
+            self.preview_start_t = float(self.setup_start_t)
+        if self.preview_start_t is None and self.header_end_t is not None:
+            self.preview_start_t = float(self.header_end_t) + TAIL_DARK_TICKS * 1000.0 / TICK_HZ_NOMINAL
+        if self.exposure_changes:
+            reasons = {}
+            for c in self.exposure_changes:
+                reasons[c.get("reason", "?")] = reasons.get(c.get("reason", "?"), 0) + 1
+            self.notes.append("exposure changes in the body: " + ", ".join(f"{n} {k}" for k, n in reasons.items()))
+            clips = [c for c in self.exposure_changes if c.get("reason") == "clip"]
+            if clips:
+                self.notes.append(f"{len(clips)} exposure changes after clipping (groups "
+                                  f"{sorted({c.get('group') for c in clips if c.get('group') is not None})}): "
+                                  "steps of one group then have two exposure settings")
+        if self.exposure_plan.get("isoPerGroup") or self.camera.get("isoPerGroup"):
+            gl = self.exposure_plan.get("groups") or []
+            self.notes.append("exposure plan: ISO per exposure group"
+                              + (": " + ", ".join(f"g{g.get('group')} {g.get('exposureMs', 0):.3g} ms ISO {g.get('iso')}"
+                                                  for g in gl if isinstance(g, dict)) if gl else ""))
+        fps = self.camera.get("fps")
+        if fps and abs(1000.0 / fps - self.frame_ms) > 0.25 * self.frame_ms:
+            self.notes.append(f"frame interval {self.frame_ms:.2f} ms, camera fps {fps}")
+        p = self.exposure * np.where(np.isfinite(self.iso), self.iso, 100.0) / 100.0
+        self.exposure_iso = p
+        self.switch = np.zeros(len(self.t), bool)
+        if np.isfinite(p).any():
+            prev = np.concatenate([[p[0]], p[:-1]])
+            self.switch = np.abs(p / prev - 1) > EXPOSURE_SWITCH_REL
+            self.switch &= np.isfinite(p) & np.isfinite(prev)
+        n_exp = len(np.unique(np.round(p[np.isfinite(p)], 4)))
+        self.clipped = (self.sat > CLIP_SAT) if self.linear else np.zeros(len(self.t), bool)
+        if self.linear:
+            # exposure-normalized: frames before the app's lock are usable too
+            self.t_lock = None
+            self.locked = np.ones(len(self.t), bool)
+            self.timing_frames = ~self.switch
+            self.measure_frames = ~self.switch & ~self.clipped
+            self.notes = [n for n in self.notes if not n.startswith("exposure locked at")]
+            self.notes.append(f"raw (linear, divided by exposure x ISO / 100): {n_exp} exposure settings, "
+                              f"{int(self.switch.sum())} frames right after an exposure change and "
+                              f"{int(self.clipped.sum())} clipped frames (> {100 * CLIP_SAT:g} % saturated "
+                              "pixels) not used for measurements")
+            if not np.isfinite(p).any():
+                self.warnings.append("raw recording without exposureMs / iso per frame")
+        else:
+            self.timing_frames = self.timing_frames & ~self.switch
+            self.measure_frames = self.locked & ~self.switch
+            # (the first frames with the locked settings follow the lock: not counted)
+            late = self.locked if self.t_lock is None else self.t > self.t_lock + 3 * self.frame_ms
+            n_late = int(self.switch[late].sum())
+            if n_late:
+                self.warnings.append(f"{n_late} exposure changes after the lock")
+
+    def light(self, name):
+        """approximately linear light: raw recordings as recorded (already linear); hs (gamma-encoded
+        0..255 video) through the sRGB decoding curve, in units of 255 = white (an assumption: the
+        phone's video tone curve is not known exactly; relative values within a few % only);
+        older recordings: the camera values"""
+        if self.mode == "hs" and not self.linear:
+            if name in ("sum", "luma"):
+                w = (1, 1, 1) if name == "sum" else (0.2126, 0.7152, 0.0722)
+                return sum(k * self.light(c) for k, c in zip(w, "rgb"))
+            return 255.0 * srgb_inv(self.channel(name) / 255.0)
+        return self.channel(name)
+
+    def timing_signals(self, channel="sum"):
+        """(signal for the coarse sync, signal for the fine fit). Older recordings: the camera values
+        for both. Native: linear light scaled to ~200 at the bright end (fine fit: the half-way
+        crossing is exact in linear light) and its logarithm for the coarse sync (a threshold between
+        dark and the setup window that does not depend on the brightest step)"""
+        v = self.channel(channel)
+        if not self.native:
+            return v, v
+        lin = self.light(channel)
+        sel = self.timing_frames if self.timing_frames.sum() > 100 else np.ones(len(lin), bool)
+        hi = float(np.percentile(lin[sel], 99.5))
+        if not hi > 0:
+            return lin, lin
+        fine = 200.0 * lin / hi
+        eps = 1e-3 * hi
+        coarse = 40.0 * np.log10(1.0 + np.clip(lin, 0, None) / eps)
+        return coarse, fine
+
+    def boundary_options(self):
+        """options for the fine timing fit (timing.boundary_observations): native recordings use a
+        contrast relative to the step level (exposure groups span decades) and no steps shorter than
+        4 ticks (continuous ramps)"""
+        return dict(rel_contrast=0.05, min_ticks=4) if self.native else {}
+
+    def frame_exposure(self):
+        """exposure time per frame (ms; native recordings), else None"""
+        e = getattr(self, "exposure", None)
+        if e is None or not np.isfinite(e).any():
+            return None
+        return np.where(np.isfinite(e), e, np.nanmedian(e))
 
     @classmethod
     def load(cls, path):
