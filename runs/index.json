@@ -1,0 +1,27 @@
+{
+ "format": "anduril-cal-run-index",
+ "version": 1,
+ "runs": [
+  {
+   "name": "aux",
+   "run": 1,
+   "title": "Aux LEDs (colour balance, red, green, blue)",
+   "hash": "cb61aa2039436575",
+   "file": "aux.json"
+  },
+  {
+   "name": "main",
+   "run": 2,
+   "title": "Main LED (bright, then dim)",
+   "hash": "e097e118dd6afc82",
+   "file": "main.json"
+  },
+  {
+   "name": "selftest",
+   "run": 3,
+   "title": "App self test (short)",
+   "hash": "497da07a57865f70",
+   "file": "selftest.json"
+  }
+ ]
+}

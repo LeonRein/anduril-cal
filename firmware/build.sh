@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Lume10 calibration firmware:
-# a clone of the anduril submodule + firmware/overlay + cal-mode-hooks.patch + generated sequences.
-# Output: build/out/anduril-cal.fireflies-lume10.{hex,elf}, timelines in sequences/.
+# a clone of the anduril submodule + firmware/overlay + cal-mode-hooks.patch + generated run tables.
+# Output: build/out/anduril-cal.fireflies-lume10.{hex,elf,debug.elf}, run files in runs/.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,7 +18,7 @@ git -C "$B" checkout -q --detach "$(git -C "$SRC" rev-parse HEAD)"
 cp -r "$ROOT/firmware/overlay/." "$B/"
 git -C "$B" apply "$ROOT/firmware/cal-mode-hooks.patch"
 python3 "$ROOT/tools/sequences.py" --anduril "$B" \
-    --header "$B/ui/anduril/cal-sequences.h" --timelines "$ROOT/sequences"
+    --header "$B/ui/anduril/cal-sequences.h" --runs "$ROOT/runs"
 
 # commit, so the version string names this build (0453.0.<hash>);
 # fixed dates make the hash depend only on the sources
